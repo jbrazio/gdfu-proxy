@@ -7,6 +7,7 @@ All notable changes to this project are documented in this file. Format inspired
 ### Added
 
 - Target discovery now reports the board ID that newer bootloaders send. Older apps ignore it. Targets on older bootloaders report board 0, unknown.
+- New 915 MHz radio profile (profile 3). It uses the same GFSK settings as the 433 and 868 profiles. Only the frequency differs. `VERSION_CAPS` now reports profile mask `0x0007`.
 
 ## [2026.11.2] - 2026-11-28
 
