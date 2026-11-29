@@ -111,6 +111,7 @@ struct gdfu_json_stream {
     uint32_t device_type;
     uint32_t device_revision;
     uint32_t firmware_crc16;
+    bool sd_bl; /* profile came from a SoftDevice/bootloader section */
 };
 
 static uint16_t gdfu_crc16_update(uint16_t crc, const uint8_t *data, size_t length)
@@ -484,7 +485,8 @@ static unsigned gdfu_json_child_path(unsigned path, const char *key)
     if (path == 0u && strcmp(key, "manifest") == 0) {
         return 1u;
     }
-    if (path == 1u && strcmp(key, "application") == 0) {
+    if (path == 1u && (strcmp(key, "application") == 0 || strcmp(key, "softdevice_bootloader") == 0 ||
+                       strcmp(key, "softdevice") == 0 || strcmp(key, "bootloader") == 0)) {
         return 2u;
     }
     if (path == 2u && strcmp(key, "init_packet_data") == 0) {
@@ -583,6 +585,10 @@ static bool gdfu_json_object(struct gdfu_json_stream *stream, unsigned depth, un
              * be assembled across several unrelated ones. */
             return false;
         }
+        if (path == 1u && strcmp(key, "application") != 0 &&
+            gdfu_json_child_path(path, key) == 2u) {
+            stream->sd_bl = true;
+        }
         if (recorded == 0 &&
             !gdfu_json_value(stream, depth + 1u, gdfu_json_child_path(path, key))) {
             return false;
@@ -639,7 +645,9 @@ static bool gdfu_validate_manifest(gdfu_file_reader_t reader, void *context,
     stream.size = manifest->size;
     if (!gdfu_json_value(&stream, 0u, 0u) || !gdfu_json_at_end(&stream) ||
         stream.values_found != 31u || stream.device_type != GDFU_FILE_DEVICE_TYPE ||
-        stream.device_revision != GDFU_FILE_DEVICE_REVISION || stream.firmware_crc16 > UINT16_MAX) {
+        stream.device_revision !=
+            (stream.sd_bl ? GDFU_FILE_SD_BL_DEVICE_REVISION : GDFU_FILE_DEVICE_REVISION) ||
+        stream.firmware_crc16 > UINT16_MAX) {
         return false;
     }
     memcpy(dat_file, stream.dat_file, GDFU_ZIP_NAME_SIZE);

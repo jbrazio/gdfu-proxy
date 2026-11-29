@@ -113,8 +113,27 @@ class BleakGatt:
             await self.client.disconnect()
 
 
-def start_dfu_command(total_bytes: int) -> bytes:
+def start_dfu_command(total_bytes: int, sd_size: int = 0, bl_size: int = 0) -> bytes:
+    """Application-only (0x04), or SoftDevice (0x01) and/or bootloader (0x02)."""
+    if sd_size or bl_size:
+        mode = (0x01 if sd_size else 0) | (0x02 if bl_size else 0)
+        return b"\x02" + struct.pack("<B3xIII", mode, sd_size, bl_size, 0)
     return b"\x02" + struct.pack("<B3xIII", 0x04, 0, 0, total_bytes)
+
+
+def read_package(package):
+    """Return (init, image, sd_size, bl_size) from the package's one image section."""
+    manifest = json.loads(package.read("manifest.json"))["manifest"]
+    for key in ("application", "softdevice_bootloader", "softdevice", "bootloader"):
+        if key in manifest:
+            section = manifest[key]
+            image = package.read(section["bin_file"])
+            sd_size = section.get("sd_size", len(image) if key == "softdevice" else 0)
+            bl_size = section.get("bl_size", len(image) if key == "bootloader" else 0)
+            if key != "application" and sd_size + bl_size != len(image):
+                raise SystemExit("ERROR: manifest sd_size + bl_size does not match the image")
+            return package.read(section["dat_file"]), image, sd_size, bl_size
+    raise SystemExit("ERROR: manifest has no image section")
 
 
 def parse_status(raw: bytes):
@@ -158,9 +177,9 @@ async def main() -> None:
     package_path = sys.argv[1] if len(sys.argv) > 1 else "firmware/Heltec_t114_repeater.zip"
     limit_chunks = int(sys.argv[2]) if len(sys.argv) > 2 else 0
     with zipfile.ZipFile(package_path) as package:
-        application = json.loads(package.read("manifest.json"))["manifest"]["application"]
-        init_data = package.read(application["dat_file"])
-        image = package.read(application["bin_file"])
+        init_data, image, sd_size, bl_size = read_package(package)
+    if (sd_size or bl_size) and limit_chunks:
+        raise SystemExit("ERROR: chunk-limited test mode is application-only")
 
     app_size = len(image)
     total_bytes = application_transfer_bytes(app_size, limit_chunks)
@@ -207,8 +226,8 @@ async def main() -> None:
         if not selected:
             raise SystemExit("ERROR: target not selectable (beacon TTL may have expired)")
 
-        print(f"[3] Sending START_DFU (app_size={total_bytes} B)...")
-        await gatt.write(COMMAND_UUID, start_dfu_command(total_bytes), response=True)
+        print(f"[3] Sending START_DFU (sd={sd_size} B, bl={bl_size} B, app={0 if sd_size or bl_size else total_bytes} B)...")
+        await gatt.write(COMMAND_UUID, start_dfu_command(total_bytes, sd_size, bl_size), response=True)
         streaming = False
         for _ in range(25):
             status = parse_status(await gatt.read_notification(1.0) or b"")

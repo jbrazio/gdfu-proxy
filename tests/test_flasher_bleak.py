@@ -90,6 +90,12 @@ class ReconnectingClient(FakeClient):
 
 
 class FlasherBleakTests(unittest.IsolatedAsyncioTestCase):
+    async def test_start_dfu_command_encodes_softdevice_bootloader_mode(self) -> None:
+        self.assertEqual(
+            start_dfu_command(0, 151016, 39000).hex(),
+            "0203000000e84d02005898000000000000",
+        )
+
     async def test_start_dfu_command_preserves_16_byte_proxy_wire_format(self) -> None:
         self.assertEqual(
             start_dfu_command(444052).hex(),
