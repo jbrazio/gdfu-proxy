@@ -23,11 +23,11 @@ UUIDs share the `7e4c2a10-8b31-4f9d-a600-00000000xxxx` base, reserved by domain:
 
 | UUID | Name | Properties | Format / semantics |
 |---|---|---|---|
-| `...0001` | `VERSION_CAPS` | Read | `[proto_ver:1][proxy_fw_ver:3][profiles_mask:2][max_ble_chunk:2]`. Current firmware reports protocol 1, firmware 1.0.0, mask `0x0003` (both profiles), max chunk 192. |
+| `...0001` | `VERSION_CAPS` | Read | `[proto_ver:1][proxy_fw_ver:3][profiles_mask:2][max_ble_chunk:2]`. Current firmware reports protocol 1, firmware 1.0.0, mask `0x0007` (profiles 1 to 3), max chunk 192. |
 | `...0002` | `RELEASE_VERSION` | Read | UTF-8 release string: `YYYY.M.K` for releases, `YYYY.M.K-rcN-<short-git-hash>` for release candidates, suffixed `-dirty` when built from a dirty tree. |
-| `...0010` | `RADIO_CONFIG` | Read, Write | `[profile:1][freq_hz:4][tx_power_dbm:1][bitrate_bps:4][dev_hz:4][rx_bw_hz:4]` (18 bytes). Writes honor the profile byte only; it must be `1` or `2`, and the radio reinitializes on the new profile. Other bytes are ignored. While a command is pending or running or a session is active the write is rejected with status `BUSY` and the read value is restored. |
+| `...0010` | `RADIO_CONFIG` | Read, Write | `[profile:1][freq_hz:4][tx_power_dbm:1][bitrate_bps:4][dev_hz:4][rx_bw_hz:4]` (18 bytes). Writes honor the profile byte only; it must be `1`, `2` or `3`, and the radio reinitializes on the new profile. Other bytes are ignored. While a command is pending or running or a session is active the write is rejected with status `BUSY` and the read value is restored. |
 | `...0011` | `TX_POWER` | Read, Write | One signed dBm byte, 10–22 inclusive. An out-of-range write is rejected (status error 2) and the read value is restored. A valid write reinitializes the radio and persists the value. While a command is pending or running or a session is active the write is rejected with status `BUSY` and the read value is restored. |
-| `...0020` | `TARGET_DISCOVERY` | Read, Notify | `[count:1] + count × [target_id:4][profile:1][rssi:1 signed][ttl_s:2]`, up to 16 entries. Republished every second so per-entry TTLs stay current without a new beacon. |
+| `...0020` | `TARGET_DISCOVERY` | Read, Notify | `[count:1] + count × [target_id:4][profile:1][rssi:1 signed][ttl_s:2] + count × [board_id:1]`, up to 16 entries. The trailing board IDs come from the beacon payload. 0 means unknown, and the bootloader's `docs/PROTOCOL_DFU_GFSK.md` lists the rest. Older proxies omit the trailer, so readers use it only when the value holds all `count` bytes. Republished every second so per-entry TTLs stay current without a new beacon. |
 | `...0030` | `COMMAND` | Write | `[cmd:1][payload…]` — DFU transport commands below. |
 | `...0031` | `DATA_STREAM` | Write, Write Without Response | Raw firmware chunks up to 192 bytes: the init packet first, then application bytes. Backpressure is signaled through `STATUS`. |
 | `...0032` | `STATUS` | Read, Notify | `[state:1][accepted_bytes:4][confirmed_bytes:4][last_error:1]` (10 bytes). |
@@ -41,7 +41,7 @@ UUIDs share the `7e4c2a10-8b31-4f9d-a600-00000000xxxx` base, reserved by domain:
 | Cmd | Name | Payload | Behavior |
 |---:|---|---|---|
 | `01` | `SELECT_TARGET` | `[target_id:4]` | Selects a discovered target that is still live (TTL check). Proxy returns to `IDLE` ready state; unknown or expired target answers error 3. |
-| `02` | `START_DFU` | `[dfu_start_packet:16]` optional | Sends GDFU `START` over RF. The payload is the packed little-endian Nordic `dfu_start_packet_t` (`[update_mode:1][padding:3][sd_size:4][bl_size:4][app_size:4]`); the application size at bytes 12–15 drives the proxy's progress bar. If omitted, the proxy substitutes its own application-only probe payload. A payload above 192 bytes answers error 5. |
+| `02` | `START_DFU` | `[dfu_start_packet:16]` optional | Sends GDFU `START` over RF. The payload is the packed little-endian Nordic `dfu_start_packet_t` (`[update_mode:1][padding:3][sd_size:4][bl_size:4][app_size:4]`); `update_mode` is `0x04` with the application size, or `0x01`/`0x02`/`0x03` with SoftDevice/bootloader sizes and application size zero. The sum of the three sizes drives the proxy's progress bar. If omitted, the proxy substitutes its own application-only probe payload. A payload above 192 bytes answers error 5. |
 | `03` | `ABORT` | none | Cancels the active session or command chain and returns the proxy to `IDLE`. Accepted even while another chain is running. |
 | `04` | `RESET_RADIO` | none | Reinitializes the SX1262 and clears the transfer. |
 | `05` | `FINISH_DFU` | none | Sends GDFU `FINISH` over RF: postvalidation and activation on the target. |
@@ -96,10 +96,10 @@ Replacing a file needs room for the new copy while the old one still exists; if 
 
 `UPLOAD_FINISH` stores an upload only when the completed archive is a supported GFSK package; otherwise it deletes the temporary file and returns `PACKAGE` (12). A package must:
 
-- be a structurally valid ZIP with exactly three entries: `manifest.json` plus the two files named by `manifest.application.dat_file` and `manifest.application.bin_file`. No duplicates, no extra entries;
+- be a structurally valid ZIP with exactly three entries: `manifest.json` plus the two files named by `dat_file` and `bin_file` in one image section: `manifest.application`, `manifest.softdevice_bootloader`, `manifest.softdevice` or `manifest.bootloader`. No duplicates, no extra entries;
 - use distinct `dat_file` and `bin_file` names, neither equal to `manifest.json`, each a plain JSON string (no escapes) of at most 63 bytes, matched byte for byte against the entry names;
 - carry all three entries stored (ZIP method 0);
-- declare `device_type: 82` and `device_revision: 65535` in `manifest.json` under `manifest.application.init_packet_data`;
+- declare `device_type: 82` in that section's `init_packet_data`, with `device_revision: 65535` for an application or `52840` (the nRF52840 unlock value) for a SoftDevice/bootloader section;
 - have non-empty `.dat` and `.bin` entries;
 - have a manifest `firmware_crc16` equal to the Nordic CRC-16/CCITT-FALSE over the exact `.bin` bytes.
 

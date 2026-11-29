@@ -7,7 +7,7 @@ void gdfu_proxy_init(gdfu_proxy_state_t *state) {
     state->phase = GDFU_PROXY_IDLE;
 }
 
-void gdfu_proxy_on_beacon(gdfu_proxy_state_t *state, uint32_t target_id, uint8_t profile,
+void gdfu_proxy_on_beacon(gdfu_proxy_state_t *state, uint32_t target_id, uint8_t profile, uint8_t board,
                           int8_t rssi, uint32_t now_ms) {
     if (target_id == 0u)
         return;
@@ -16,6 +16,7 @@ void gdfu_proxy_on_beacon(gdfu_proxy_state_t *state, uint32_t target_id, uint8_t
     for (size_t i = 0; i < state->beacon_count; ++i) {
         if (state->beacons[i].target_id == target_id) {
             state->beacons[i].profile = profile;
+            state->beacons[i].board = board;
             state->beacons[i].rssi = rssi;
             state->beacons[i].last_seen_ms = now_ms;
             return;
@@ -26,6 +27,7 @@ void gdfu_proxy_on_beacon(gdfu_proxy_state_t *state, uint32_t target_id, uint8_t
         size_t idx = state->beacon_count++;
         state->beacons[idx].target_id = target_id;
         state->beacons[idx].profile = profile;
+        state->beacons[idx].board = board;
         state->beacons[idx].rssi = rssi;
         state->beacons[idx].last_seen_ms = now_ms;
         return;
@@ -40,6 +42,7 @@ void gdfu_proxy_on_beacon(gdfu_proxy_state_t *state, uint32_t target_id, uint8_t
     }
     state->beacons[oldest].target_id = target_id;
     state->beacons[oldest].profile = profile;
+    state->beacons[oldest].board = board;
     state->beacons[oldest].rssi = rssi;
     state->beacons[oldest].last_seen_ms = now_ms;
 }

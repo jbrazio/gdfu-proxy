@@ -54,8 +54,9 @@ The XIAO kit has no display. Hold the Wio-SX1262 user button for three seconds t
 | --- | --- | --- |
 | `1` | 433.175 MHz | Yes |
 | `2` | 864.1 MHz | No |
+| `3` | 915 MHz | No |
 
-Both profiles use GFSK at 80 kbps, 28 kHz deviation, 187.2 kHz RX bandwidth, and a 32-bit preamble. Select the proxy profile from GDFU Application; the target bootloader must be built for the same profile. Use a board and antenna suitable for the selected frequency and observe local radio regulations.
+All profiles use GFSK at 80 kbps, 28 kHz deviation, 187.2 kHz RX bandwidth, and a 32-bit preamble. Select the proxy profile from GDFU Application; the target bootloader must be built for the same profile. Use a board and antenna suitable for the selected frequency and observe local radio regulations.
 
 ### Documentation
 

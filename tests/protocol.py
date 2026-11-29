@@ -21,6 +21,7 @@ class FrameError(ValueError):
 class Profile(IntEnum):
     MHZ_433 = 1
     MHZ_868 = 2
+    MHZ_915 = 3
 
 
 class PacketType(IntEnum):

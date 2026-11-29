@@ -227,6 +227,14 @@ volatile uint32_t errorCount = 0;
 
 uint8_t oledFrame[8][128]; // RAM framebuffer; Wire is touched only in pushOled().
 
+uint32_t profileFrequencyHz(uint8_t profile) {
+    switch (profile) {
+    case GDFU_PROFILE_ID_868: return 864100000u;
+    case GDFU_PROFILE_ID_915: return 915000000u;
+    default: return 433175000u;
+    }
+}
+
 void oledCommand(uint8_t command) {
     Wire.beginTransmission(OLED_ADDR);
     Wire.write(0x00);
@@ -425,7 +433,7 @@ void updateOled(bool force = false) {
     fbText(0, 2, line);
 
     // Radio profile (page 4 left blank as a spacer under the state row).
-    const uint32_t frequency = active_profile == GDFU_PROFILE_ID_868 ? 864100000u : 433175000u;
+    const uint32_t frequency = profileFrequencyHz(active_profile);
     const uint32_t bandwidth = active_profile == GDFU_PROFILE_ID_868 ? GDFU_RX_BANDWIDTH_868_HZ : GDFU_RX_BANDWIDTH_433_HZ;
     snprintf(line, sizeof(line), "%u.%03uMHZ %uKHZ", frequency / 1000000u,
              (frequency / 1000u) % 1000u, bandwidth / 1000u);
@@ -596,7 +604,9 @@ void publishDiscovery() {
     if (pCharDiscovery == nullptr)
         return;
     uint32_t now = millis();
-    uint8_t payload[1 + GDFU_PROXY_DISCOVERY_CAPACITY * 8] = {};
+    // [count][count x 8-byte record][count x board_id]: old apps ignore the trailer.
+    uint8_t payload[1 + GDFU_PROXY_DISCOVERY_CAPACITY * 9] = {};
+    uint8_t boards[GDFU_PROXY_DISCOVERY_CAPACITY] = {};
     uint8_t live = 0;
 
     for (size_t i = 0; i < proxy_state.beacon_count; ++i) {
@@ -608,12 +618,14 @@ void publishDiscovery() {
             payload[offset + 5] = static_cast<uint8_t>(proxy_state.beacons[i].rssi);
             uint16_t ttl_s = static_cast<uint16_t>((GDFU_PROXY_DISCOVERY_TTL_MS - age) / 1000u);
             writeU16(&payload[offset + 6], ttl_s);
+            boards[live] = proxy_state.beacons[i].board;
             ++live;
         }
     }
 
     payload[0] = live;
-    pCharDiscovery->setValue(payload, 1 + live * 8);
+    memcpy(&payload[1 + live * 8], boards, live);
+    pCharDiscovery->setValue(payload, 1 + live * 9);
     if (deviceConnected) {
         pCharDiscovery->notify();
     }
@@ -625,7 +637,7 @@ void publishConfig() {
         return;
     uint8_t cfg[18] = {};
     cfg[0] = active_profile;
-    writeU32(&cfg[1], (active_profile == GDFU_PROFILE_ID_868) ? 864100000u : 433175000u);
+    writeU32(&cfg[1], profileFrequencyHz(active_profile));
     cfg[5] = txPowerDbm;
     writeU32(&cfg[6], GDFU_BITRATE_BPS);
     writeU32(&cfg[10], GDFU_DEVIATION_HZ);
@@ -716,7 +728,7 @@ bool decodeAirFrame(const uint8_t *fifo, size_t len, gdfu_frame_t *out) {
 }
 
 int reinitRadio(uint8_t profile) {
-    const uint32_t frequency = (profile == GDFU_PROFILE_ID_868) ? 864100000u : 433175000u;
+    const uint32_t frequency = profileFrequencyHz(profile);
     const RADIO_CONFIG_TYPE config = {
         {PIN_NSS, PIN_NRST, PIN_BUSY, PIN_DIO1, PIN_SCK, PIN_MOSI, PIN_MISO},
         frequency,
@@ -1017,7 +1029,9 @@ void serviceRadioQueue() {
         oledDirty = true;
         DEBUG_SERIAL("[RX] beacon target=%08lX profile=%u rssi=%d\n", (unsigned long)bcn.target_id,
                      (unsigned)bcn.profile, (int)rssi);
-        gdfu_proxy_on_beacon(&proxy_state, bcn.target_id, bcn.profile, rssi, millis());
+        // Board ID: beacon payload byte 0; older bootloaders send none (0 = unknown).
+        gdfu_proxy_on_beacon(&proxy_state, bcn.target_id, bcn.profile, bcn.length ? bcn.payload[0] : 0u, rssi,
+                             millis());
         publishDiscovery();
     } else {
         static uint32_t lastDump = 0;
@@ -1672,7 +1686,7 @@ class ConfigCallbacks : public BLECharacteristicCallbacks {
             return;
         }
         uint8_t profile = static_cast<uint8_t>(val[0]);
-        if (profile != GDFU_PROFILE_ID_433 && profile != GDFU_PROFILE_ID_868) {
+        if (profile < GDFU_PROFILE_ID_433 || profile > GDFU_PROFILE_ID_915) {
             proxy_state.last_error = 2; // profile mismatch
             publishStatus(STATUS_ERROR);
             return;
@@ -1818,7 +1832,7 @@ void setup() {
 
     BLECharacteristic *version =
         service->createCharacteristic(CHAR_VERSION_UUID, BLECharacteristic::PROPERTY_READ);
-    uint8_t versionData[] = {0x01, 0x01, 0x00, 0x00, 0x00, 0x03, 0x00, 0xC0};
+    uint8_t versionData[] = {0x01, 0x01, 0x00, 0x00, 0x00, 0x07, 0x00, 0xC0};
     version->setValue(versionData, sizeof(versionData));
     BLECharacteristic *release =
         service->createCharacteristic(CHAR_RELEASE_UUID, BLECharacteristic::PROPERTY_READ);
@@ -2005,10 +2019,14 @@ void loop() {
             // the progress bar. The proxy's own fallback payload (below) carries a
             // dummy size, so the bar only fills for real flasher sessions.
             if (pendingPayloadLen >= 16) {
-                session_total_bytes = static_cast<uint32_t>(pendingPayload[12]) |
-                                      (static_cast<uint32_t>(pendingPayload[13]) << 8) |
-                                      (static_cast<uint32_t>(pendingPayload[14]) << 16) |
-                                      (static_cast<uint32_t>(pendingPayload[15]) << 24);
+                // SoftDevice + bootloader + application sizes (bytes 4-15).
+                session_total_bytes = 0;
+                for (int field = 4; field < 16; field += 4) {
+                    session_total_bytes += static_cast<uint32_t>(pendingPayload[field]) |
+                                           (static_cast<uint32_t>(pendingPayload[field + 1]) << 8) |
+                                           (static_cast<uint32_t>(pendingPayload[field + 2]) << 16) |
+                                           (static_cast<uint32_t>(pendingPayload[field + 3]) << 24);
+                }
             } else {
                 session_total_bytes = 0;
             }
