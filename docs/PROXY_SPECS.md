@@ -35,7 +35,7 @@ RF operation is nonblocking: `sx1262_send_start` arms a transmit, `sx1262_send_p
 
 ## Target discovery
 
-Beacons are decoded and cached in a table of 16 entries with a 15 s TTL; the oldest entry is evicted when full. `TARGET_DISCOVERY` is republished every second with each entry's remaining TTL, so a BLE read never exposes an expired snapshot.
+The proxy decodes beacons and caches them in a table of 16 entries with a 15 s TTL. Each entry keeps the beacon's board ID, or 0 when an older bootloader sends none. When the table is full, the oldest entry goes. `TARGET_DISCOVERY` is republished every second with each entry's remaining TTL, so a BLE read never exposes an expired snapshot.
 
 ## Queue and stop-and-wait RF
 
