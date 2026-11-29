@@ -1,7 +1,7 @@
 #include "gdfu_radio_settings.h"
 
 static int profile_valid(uint8_t profile) {
-    return profile == GDFU_PROFILE_ID_433 || profile == GDFU_PROFILE_ID_868;
+    return profile >= GDFU_PROFILE_ID_433 && profile <= GDFU_PROFILE_ID_915;
 }
 
 static int tx_power_valid(uint8_t tx_power_dbm) {

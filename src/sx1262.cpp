@@ -165,8 +165,8 @@ int sx1262_init() {
     const uint8_t cal[] = {OP_CALIBRATE, 0x7F};
     const uint8_t cal_image[] = {
         OP_CALIBRATE_IMAGE,
-        0xD7,
-        static_cast<uint8_t>(config.frequency_hz > 800000000u ? 0xD8 : 0xDB),
+        static_cast<uint8_t>(config.frequency_hz > 900000000u ? 0xE1 : 0xD7),
+        static_cast<uint8_t>(config.frequency_hz > 900000000u ? 0xE9 : config.frequency_hz > 800000000u ? 0xD8 : 0xDB),
     };
     const uint8_t packet_type[] = {OP_SET_PACKET_TYPE, 0x00};
     if (writeCommand(tcxo, sizeof(tcxo)) != SX1262_OK ||
@@ -196,7 +196,7 @@ int sx1262_init() {
         static_cast<uint8_t>(bitrate >> 8),
         static_cast<uint8_t>(bitrate),
         0x09,
-        0x12, // rxBw = 187.2 kHz DSB (Semtech SX126X_GFSK_BW_187200), both profiles
+        0x12, // rxBw = 187.2 kHz DSB (Semtech SX126X_GFSK_BW_187200), all profiles
         static_cast<uint8_t>(deviation >> 16),
         static_cast<uint8_t>(deviation >> 8),
         static_cast<uint8_t>(deviation),

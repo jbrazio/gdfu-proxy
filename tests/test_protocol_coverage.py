@@ -15,8 +15,10 @@ class ProtocolSpecificationCoverageTests(unittest.TestCase):
             "GDFU_MAX_PAYLOAD 192u",
             "GDFU_FREQUENCY_HZ 433175000u",
             "GDFU_FREQUENCY_HZ 864100000u",
+            "GDFU_FREQUENCY_HZ 915000000u",
             "GDFU_RX_BANDWIDTH_433_HZ 187200u",
             "GDFU_RX_BANDWIDTH_868_HZ 187200u",
+            "GDFU_RX_BANDWIDTH_915_HZ 187200u",
             "GDFU_BITRATE_BPS 80000u",
             "GDFU_DEVIATION_HZ 28000u",
             "GDFU_PREAMBLE_BITS 32u",
@@ -25,6 +27,7 @@ class ProtocolSpecificationCoverageTests(unittest.TestCase):
 
         main = (ROOT / "src" / "main.cpp").read_text()
         self.assertIn("864100000u", main)
+        self.assertIn("915000000u", main)
         self.assertIn("GDFU_RX_BANDWIDTH_868_HZ", main)
 
         radio = RadioConfig()

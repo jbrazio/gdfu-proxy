@@ -34,6 +34,8 @@ static void test_valid_settings_are_preserved(void)
   const gdfu_radio_settings_t settings = gdfu_radio_settings_normalize(GDFU_PROFILE_ID_868, 22u);
   CHECK(settings.profile == GDFU_PROFILE_ID_868);
   CHECK(settings.tx_power_dbm == 22u);
+  CHECK(gdfu_radio_settings_normalize(GDFU_PROFILE_ID_915, 10u).profile == GDFU_PROFILE_ID_915);
+  CHECK(gdfu_radio_settings_normalize(4u, 10u).profile == GDFU_PROFILE_ID_433);
 }
 
 int main(void)
