@@ -596,7 +596,9 @@ void publishDiscovery() {
     if (pCharDiscovery == nullptr)
         return;
     uint32_t now = millis();
-    uint8_t payload[1 + GDFU_PROXY_DISCOVERY_CAPACITY * 8] = {};
+    // [count][count x 8-byte record][count x board_id]: old apps ignore the trailer.
+    uint8_t payload[1 + GDFU_PROXY_DISCOVERY_CAPACITY * 9] = {};
+    uint8_t boards[GDFU_PROXY_DISCOVERY_CAPACITY] = {};
     uint8_t live = 0;
 
     for (size_t i = 0; i < proxy_state.beacon_count; ++i) {
@@ -608,12 +610,14 @@ void publishDiscovery() {
             payload[offset + 5] = static_cast<uint8_t>(proxy_state.beacons[i].rssi);
             uint16_t ttl_s = static_cast<uint16_t>((GDFU_PROXY_DISCOVERY_TTL_MS - age) / 1000u);
             writeU16(&payload[offset + 6], ttl_s);
+            boards[live] = proxy_state.beacons[i].board;
             ++live;
         }
     }
 
     payload[0] = live;
-    pCharDiscovery->setValue(payload, 1 + live * 8);
+    memcpy(&payload[1 + live * 8], boards, live);
+    pCharDiscovery->setValue(payload, 1 + live * 9);
     if (deviceConnected) {
         pCharDiscovery->notify();
     }
@@ -1017,7 +1021,9 @@ void serviceRadioQueue() {
         oledDirty = true;
         DEBUG_SERIAL("[RX] beacon target=%08lX profile=%u rssi=%d\n", (unsigned long)bcn.target_id,
                      (unsigned)bcn.profile, (int)rssi);
-        gdfu_proxy_on_beacon(&proxy_state, bcn.target_id, bcn.profile, rssi, millis());
+        // Board ID: beacon payload byte 0; older bootloaders send none (0 = unknown).
+        gdfu_proxy_on_beacon(&proxy_state, bcn.target_id, bcn.profile, bcn.length ? bcn.payload[0] : 0u, rssi,
+                             millis());
         publishDiscovery();
     } else {
         static uint32_t lastDump = 0;
