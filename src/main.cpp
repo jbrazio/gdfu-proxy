@@ -2011,10 +2011,14 @@ void loop() {
             // the progress bar. The proxy's own fallback payload (below) carries a
             // dummy size, so the bar only fills for real flasher sessions.
             if (pendingPayloadLen >= 16) {
-                session_total_bytes = static_cast<uint32_t>(pendingPayload[12]) |
-                                      (static_cast<uint32_t>(pendingPayload[13]) << 8) |
-                                      (static_cast<uint32_t>(pendingPayload[14]) << 16) |
-                                      (static_cast<uint32_t>(pendingPayload[15]) << 24);
+                // SoftDevice + bootloader + application sizes (bytes 4-15).
+                session_total_bytes = 0;
+                for (int field = 4; field < 16; field += 4) {
+                    session_total_bytes += static_cast<uint32_t>(pendingPayload[field]) |
+                                           (static_cast<uint32_t>(pendingPayload[field + 1]) << 8) |
+                                           (static_cast<uint32_t>(pendingPayload[field + 2]) << 16) |
+                                           (static_cast<uint32_t>(pendingPayload[field + 3]) << 24);
+                }
             } else {
                 session_total_bytes = 0;
             }

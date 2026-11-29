@@ -18,6 +18,8 @@
 /* Package profile shared by the proxy validator and mobile preflight. */
 #define GDFU_FILE_DEVICE_TYPE 82u
 #define GDFU_FILE_DEVICE_REVISION 65535u
+/* SoftDevice/bootloader packages carry the nRF52840 unlock revision. */
+#define GDFU_FILE_SD_BL_DEVICE_REVISION 52840u
 #define GDFU_SUPPORTED_DEVICE_TYPE GDFU_FILE_DEVICE_TYPE
 #define GDFU_SUPPORTED_DEVICE_REVISION GDFU_FILE_DEVICE_REVISION
 #define GDFU_DEVICE_TYPE GDFU_FILE_DEVICE_TYPE

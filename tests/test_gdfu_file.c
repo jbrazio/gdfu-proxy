@@ -196,6 +196,28 @@ static void test_accepts_exact_stored_package_with_bounded_comment(void)
   CHECK(validate(&zip) == GDFU_FILE_OK);
 }
 
+static void test_accepts_softdevice_bootloader_package_with_unlock_revision(void)
+{
+  struct zip_builder zip;
+  static const char sd_bl[] =
+      "{\"manifest\":{\"dfu_version\":0.5,\"softdevice_bootloader\":{\"bin_file\":\"sd_bl.bin\","
+      "\"bl_size\":4,\"dat_file\":\"sd_bl.dat\",\"init_packet_data\":{\"device_revision\":52840,"
+      "\"device_type\":82,\"firmware_crc16\":43514,\"softdevice_req\":[65534]},\"sd_size\":10}}}";
+  char manifest[sizeof(sd_bl)];
+
+  make_package(&zip, sd_bl, "sd_bl.dat", "init", "sd_bl.bin", "firmware image", 0u);
+  CHECK(validate(&zip) == GDFU_FILE_OK);
+  /* The unlock revision is per section: an app revision on SD/BL is refused, and vice versa. */
+  memcpy(manifest, sd_bl, sizeof(manifest));
+  memcpy(strstr(manifest, "52840"), "65535", 5u);
+  make_package(&zip, manifest, "sd_bl.dat", "init", "sd_bl.bin", "firmware image", 0u);
+  CHECK(validate(&zip) == GDFU_FILE_PACKAGE);
+  memcpy(manifest, manifest_ok, sizeof(manifest_ok));
+  memcpy(strstr(manifest, "65535"), "52840", 5u);
+  make_package(&zip, manifest, "firmware.dat", "init", "firmware.bin", "firmware image", 0u);
+  CHECK(validate(&zip) == GDFU_FILE_PACKAGE);
+}
+
 static void test_manifest_names_entries(void)
 {
   struct zip_builder zip;
@@ -795,6 +817,7 @@ int main(void)
   test_package_policy();
   test_nordic_crc16();
   test_accepts_exact_stored_package_with_bounded_comment();
+  test_accepts_softdevice_bootloader_package_with_unlock_revision();
   test_manifest_names_entries();
   test_accepts_nrfutil_manifest_with_ignored_fields();
   test_rejects_bad_profile_and_manifest_fields();

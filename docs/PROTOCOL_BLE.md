@@ -41,7 +41,7 @@ UUIDs share the `7e4c2a10-8b31-4f9d-a600-00000000xxxx` base, reserved by domain:
 | Cmd | Name | Payload | Behavior |
 |---:|---|---|---|
 | `01` | `SELECT_TARGET` | `[target_id:4]` | Selects a discovered target that is still live (TTL check). Proxy returns to `IDLE` ready state; unknown or expired target answers error 3. |
-| `02` | `START_DFU` | `[dfu_start_packet:16]` optional | Sends GDFU `START` over RF. The payload is the packed little-endian Nordic `dfu_start_packet_t` (`[update_mode:1][padding:3][sd_size:4][bl_size:4][app_size:4]`); the application size at bytes 12–15 drives the proxy's progress bar. If omitted, the proxy substitutes its own application-only probe payload. A payload above 192 bytes answers error 5. |
+| `02` | `START_DFU` | `[dfu_start_packet:16]` optional | Sends GDFU `START` over RF. The payload is the packed little-endian Nordic `dfu_start_packet_t` (`[update_mode:1][padding:3][sd_size:4][bl_size:4][app_size:4]`); `update_mode` is `0x04` with the application size, or `0x01`/`0x02`/`0x03` with SoftDevice/bootloader sizes and application size zero. The sum of the three sizes drives the proxy's progress bar. If omitted, the proxy substitutes its own application-only probe payload. A payload above 192 bytes answers error 5. |
 | `03` | `ABORT` | none | Cancels the active session or command chain and returns the proxy to `IDLE`. Accepted even while another chain is running. |
 | `04` | `RESET_RADIO` | none | Reinitializes the SX1262 and clears the transfer. |
 | `05` | `FINISH_DFU` | none | Sends GDFU `FINISH` over RF: postvalidation and activation on the target. |
@@ -96,10 +96,10 @@ Replacing a file needs room for the new copy while the old one still exists; if 
 
 `UPLOAD_FINISH` stores an upload only when the completed archive is a supported GFSK package; otherwise it deletes the temporary file and returns `PACKAGE` (12). A package must:
 
-- be a structurally valid ZIP with exactly three entries: `manifest.json` plus the two files named by `manifest.application.dat_file` and `manifest.application.bin_file`. No duplicates, no extra entries;
+- be a structurally valid ZIP with exactly three entries: `manifest.json` plus the two files named by `dat_file` and `bin_file` in one image section: `manifest.application`, `manifest.softdevice_bootloader`, `manifest.softdevice` or `manifest.bootloader`. No duplicates, no extra entries;
 - use distinct `dat_file` and `bin_file` names, neither equal to `manifest.json`, each a plain JSON string (no escapes) of at most 63 bytes, matched byte for byte against the entry names;
 - carry all three entries stored (ZIP method 0);
-- declare `device_type: 82` and `device_revision: 65535` in `manifest.json` under `manifest.application.init_packet_data`;
+- declare `device_type: 82` in that section's `init_packet_data`, with `device_revision: 65535` for an application or `52840` (the nRF52840 unlock value) for a SoftDevice/bootloader section;
 - have non-empty `.dat` and `.bin` entries;
 - have a manifest `firmware_crc16` equal to the Nordic CRC-16/CCITT-FALSE over the exact `.bin` bytes.
 

@@ -6,6 +6,7 @@ All notable changes to this project are documented in this file. Format inspired
 
 ### Added
 
+- The proxy now stores and flashes SoftDevice and bootloader packages over GFSK, and the progress bar counts the whole image. The target needs a bootloader that supports these updates.
 - Target discovery now reports the board ID that newer bootloaders send. Older apps ignore it. Targets on older bootloaders report board 0, unknown.
 
 ## [2026.11.2] - 2026-11-28
