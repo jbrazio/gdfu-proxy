@@ -79,6 +79,18 @@
 #define PIN_OLED_SCL 22
 #define PIN_OLED_SDA 21
 #define PIN_USER_BUTTON 0 // TTGO LoRa32 V1.6 user button, active low.
+#elif defined(PROXY_BOARD_ESP32S3_DXLR30)
+#define PIN_NSS 7
+#define PIN_BUSY 15
+#define PIN_DIO1 16
+#define PIN_NRST 8
+#define PIN_SCK 5
+#define PIN_MOSI 6
+#define PIN_MISO 3
+#define PIN_OLED_RST -1
+#define PIN_OLED_SCL 17
+#define PIN_OLED_SDA 18
+#define PIN_USER_BUTTON 0
 #elif defined(PROXY_BOARD_XIAO_S3_WIO)
 #define PIN_NSS 41
 #define PIN_BUSY 40
@@ -1779,6 +1791,11 @@ class TxPowerCallbacks : public BLECharacteristicCallbacks {
     digitalWrite(PIN_VEXT, HIGH); // Heltec V3 VEXT is active low.
     gpio_hold_en(static_cast<gpio_num_t>(PIN_VEXT));
 #endif
+#if defined(PROXY_BOARD_ESP32S3_DXLR30)
+    // Keep the externally powered radio's PA and RX switch disabled in sleep.
+    gpio_hold_en(static_cast<gpio_num_t>(SX1262_PIN_TXEN));
+    gpio_hold_en(static_cast<gpio_num_t>(SX1262_PIN_RXEN));
+#endif
     gpio_deep_sleep_hold_en();
 
     // This firmware never starts Wi-Fi. BLEDevice::deinit stops BLE and releases its memory.
@@ -1807,6 +1824,10 @@ void serviceStandbyButton() {
 } // namespace
 
 void setup() {
+#if defined(PROXY_BOARD_ESP32S3_DXLR30)
+    gpio_hold_dis(static_cast<gpio_num_t>(SX1262_PIN_TXEN));
+    gpio_hold_dis(static_cast<gpio_num_t>(SX1262_PIN_RXEN));
+#endif
 #if DEBUG
     Serial.begin(115200); // Heltec V3/LoRa32: UART0 -> USB bridge; XIAO S3: USB CDC
     DEBUG_PRINTLN("[BOOT] start");

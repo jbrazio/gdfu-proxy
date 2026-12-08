@@ -11,6 +11,10 @@ All notable changes to this project are documented in this file. Format inspired
 - Recover the radio after two failed DATA attempts and shorten DATA retry windows to fit the app's six-second progress timeout.
 - Resume listening for acknowledgements after unrelated or malformed radio packets.
 
+### Added
+
+- ESP32-S3 N16R8 with external DX-LR30 proxy target, separate TXEN/RXEN,
+  crystal oscillator, optional OLED and default 864.1 MHz GFSK profile.
 
 ## [2026.11.3] - 2026-11-29
 
