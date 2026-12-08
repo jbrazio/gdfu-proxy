@@ -1,0 +1,73 @@
+
+// Exercise the actual main.cpp RF operation functions with deterministic radio
+// and clock doubles; no ESP32 SDK or real radio is needed.
+#include <cassert>
+#include <cstddef>
+#include <cstdint>
+#include "gdfu_config.h"
+#define DEBUG_SERIAL(...) ((void)0)
+constexpr int RF_OP_NONE=0, RF_OP_DATA=1, RF_OP_CONTROL=2;
+constexpr int RF_STAGE_TX=0, RF_STAGE_ACK=1, RF_STAGE_RETRY=2;
+constexpr int GDFU_PKT_START=2, GDFU_PKT_ACK=5, GDFU_PKT_NACK=6;
+constexpr int RADIO_STATUS_OK=0, RADIO_STATUS_BUSY=1, RADIO_STATUS_CRC=2;
+constexpr size_t MAX_RF_FRAME=255;
+struct State { unsigned next_sequence=413, session_id=123, confirmed_offset=78734, selected_target=42; } proxy_state;
+struct gdfu_frame_t { unsigned target_id, session_id, sequence, type, offset; };
+unsigned rfOpType=4, rfOpStage=RF_STAGE_ACK, rfOpAttempt=1, rfOpMaxRetries=GDFU_MAX_RETRIES;
+unsigned errorCount=0, active_profile=2, rfOpRetryDelayUntil=0, rfOpStageDeadline=500;
+int lastAckRssi=-27, rfOpKind=RF_OP_DATA;
+bool oledDirty=false;
+unsigned resets=0, sends=0, finishes=0, exhausted=0, receives=0, acks=0;
+int resetResult=0, receiveResult=0, readResult=0;
+bool armResult=true, decodeResult=true;
+gdfu_frame_t incoming={99,123,413,GDFU_PKT_ACK,78734};
+unsigned millis(){return 100;}
+int reinitRadio(unsigned p){assert(p==2); ++resets; return resetResult;}
+void rfOpFinish(bool ok){if(ok) ++acks; ++finishes; rfOpKind=RF_OP_NONE;}
+bool rfOpArm(){
+ assert(proxy_state.next_sequence==413 && proxy_state.session_id==123 && proxy_state.confirmed_offset==78734);
+ ++sends; rfOpStage=RF_STAGE_TX; rfOpStageDeadline=500; return armResult;
+}
+void gdfu_proxy_start_session(State*,unsigned,unsigned){}
+void gdfu_proxy_note_retx(State*){++exhausted;}
+void gdfu_proxy_on_ack(State*,unsigned,unsigned,unsigned,unsigned){}
+void gdfu_proxy_on_nack(State*,uint8_t){}
+int RADIO_SEND_POLL(){return RADIO_STATUS_BUSY;}
+bool rfOpStartAckStage(){return true;}
+int RADIO_START_RECEIVE(){++receives; return receiveResult;}
+int RADIO_POLL_IRQ(uint16_t* irq){*irq=2; return 0;}
+int RADIO_READ_RECEIVED(uint8_t*,size_t,size_t* len,int8_t* rssi){*len=34; *rssi=-27; return readResult;}
+bool decodeAirFrame(uint8_t*,size_t,gdfu_frame_t* f){*f=incoming; return decodeResult;}
+// INSERT_OPERATIONS
+int main(){
+ static_assert(2u * GDFU_PROXY_DATA_ACK_TIMEOUT_MS * GDFU_MAX_RETRIES < 6000u,
+               "TX and ACK retry budget must leave margin before the app aborts");
+ // A stray ACK or malformed packet returns the radio to RX without moving
+ // the ACK deadline. This would leave RX off before the fix.
+ serviceRfOps(); assert(receives==1 && rfOpStageDeadline==500 && finishes==0);
+ decodeResult=false; serviceRfOps(); assert(receives==2 && rfOpStageDeadline==500);
+ readResult=RADIO_STATUS_CRC; serviceRfOps(); assert(receives==3 && rfOpStageDeadline==500);
+ // A genuine ACK finishes without restarting reception or retransmitting.
+ readResult=0; decodeResult=true; incoming.target_id=42;
+ serviceRfOps(); assert(acks==1 && receives==3 && sends==0);
+ // A matching NACK is terminal, not a radio timeout or rearm.
+ rfOpKind=RF_OP_DATA; incoming.type=GDFU_PKT_NACK;
+ rfOpStage=RF_STAGE_ACK; serviceRfOps();
+ assert(finishes==2 && receives==3 && sends==0 && rfOpKind==RF_OP_NONE);
+ // DATA retries preserve session/sequence/offset, resetting once before #3.
+ rfOpKind=RF_OP_DATA; finishes=0;
+ rfOpFailAttempt(); assert(resets==0 && sends==1 && rfOpAttempt==2);
+ rfOpFailAttempt(); assert(resets==1 && sends==2 && rfOpAttempt==3);
+ rfOpFailAttempt(); rfOpFailAttempt(); rfOpFailAttempt();
+ assert(resets==1 && sends==4 && finishes==1 && exhausted==1);
+ // Failed reinit finishes the op, rather than sending through a broken radio.
+ rfOpKind=RF_OP_DATA; rfOpAttempt=2; resetResult=-1;
+ rfOpFailAttempt(); assert(resets==2 && sends==4 && finishes==2);
+ // Control retries must retain their longer erase/power/finish policy.
+ rfOpKind=RF_OP_CONTROL; resetResult=0; rfOpAttempt=2;
+ rfOpFailAttempt(); assert(resets==2 && sends==5);
+ // Failure to rearm RX also enters the bounded retry path.
+ rfOpKind=RF_OP_DATA; rfOpAttempt=1; rfOpStage=RF_STAGE_ACK;
+ rfOpStageDeadline=500; readResult=RADIO_STATUS_CRC; receiveResult=-1;
+ serviceRfOps(); assert(sends==6 && rfOpAttempt==2);
+}

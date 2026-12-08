@@ -476,7 +476,7 @@ class ProxySourceTests(unittest.TestCase):
         """A target validation NACK is a terminal protocol result, not RF loss."""
         source = (Path(__file__).parents[1] / "src" / "main.cpp").read_text(encoding="utf-8")
         nack = source.index("if (rx_frame.type == GDFU_PKT_NACK)")
-        ack_stage_end = source.index("if (rfOpKind != RF_OP_NONE", nack)
+        ack_stage_end = source.index("return;", nack) + len("return;")
         nack_flow = source[nack:ack_stage_end]
         self.assertIn("rfOpFinish(false);", nack_flow)
         self.assertNotIn("rfOpStageDeadline = 0", nack_flow)

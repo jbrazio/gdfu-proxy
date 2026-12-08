@@ -8,6 +8,10 @@
 #define GDFU_BEACON_INTERVAL_MS 5000u
 #define GDFU_SESSION_TIMEOUT_MS 30000u
 #define GDFU_DATA_ACK_TIMEOUT_MS 2000u
+// The app aborts after 6 s without confirmed progress. Even if both TX and
+// ACK consume their full windows, five DATA attempts fit in 4 s, leaving
+// margin for one radio reset and BLE notification delivery.
+#define GDFU_PROXY_DATA_ACK_TIMEOUT_MS 400u
 #define GDFU_CONTROL_TIMEOUT_MS 10000u
 #define GDFU_FINISH_ACK_TIMEOUT_MS 2000u
 #define GDFU_MAX_RETRIES 5u

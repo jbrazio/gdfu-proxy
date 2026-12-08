@@ -831,10 +831,22 @@ bool rfOpStartAckStage() {
 
 /** Apply the common retry/exhaustion policy from either TX or ACK stage. */
 void rfOpFailAttempt() {
+    DEBUG_SERIAL("[RF] retry type=%u stage=%u seq=%u attempt=%u rssi=%d\n",
+                 rfOpType, static_cast<unsigned>(rfOpStage), proxy_state.next_sequence,
+                 rfOpAttempt, static_cast<int>(lastAckRssi));
     // Missed ACK / failed TX: each attempt counts, retried or not.
     errorCount++;
     oledDirty = true;
     if (rfOpAttempt < rfOpMaxRetries) {
+        // Recover a stalled local radio once, without restarting the DFU
+        // session or discarding the packet whose ACK may have been lost.
+        if (rfOpKind == RF_OP_DATA && rfOpAttempt == 2) {
+            DEBUG_SERIAL("[RF] recovering radio seq=%u ms=%lu\n", proxy_state.next_sequence, millis());
+            if (reinitRadio(active_profile) != RADIO_STATUS_OK) {
+                rfOpFinish(false);
+                return;
+            }
+        }
         rfOpAttempt++;
         if (rfOpType == GDFU_PKT_START) {
             // Session re-arm mirrors the old blocking loop. Keep the op alive
@@ -890,9 +902,11 @@ void serviceRfOps() {
             int8_t rssi = 0;
             const int state = RADIO_READ_RECEIVED(rx_buf, sizeof(rx_buf), &rx_length, &rssi);
             if (state == RADIO_STATUS_CRC) {
-                RADIO_START_RECEIVE();
-                // CRC frames never consume the reply deadline (as before).
+                if (RADIO_START_RECEIVE() != RADIO_STATUS_OK)
+                    rfOpStageDeadline = 0;
+                // Preserve the original deadline after a CRC error.
             } else if (state != RADIO_STATUS_OK) {
+                DEBUG_SERIAL("[RF] read failed=%d irq=%04X ms=%lu\n", state, irq, millis());
                 rfOpStageDeadline = 0;
             } else {
                 gdfu_frame_t rx_frame;
@@ -926,6 +940,10 @@ void serviceRfOps() {
                         DEBUG_SERIAL("[RF] undecoded len=%u\n", (unsigned)rx_length);
                     }
                 }
+                // Reading a packet leaves the radio in standby. A stray or
+                // undecodable packet must not silence RX for the remaining ACK window.
+                if (RADIO_START_RECEIVE() != RADIO_STATUS_OK)
+                    rfOpStageDeadline = 0;
             }
         }
 
@@ -981,7 +999,7 @@ void serviceRadioQueue() {
     if (queueCount > 0 && cmdState == CMD_NONE) {
         PendingFrame &frame = queue[0];
         if (sendGdfuFrame(GDFU_PKT_DATA, frame.data.data(), static_cast<uint16_t>(frame.length),
-                          GDFU_DATA_ACK_TIMEOUT_MS, GDFU_MAX_RETRIES)) {
+                          GDFU_PROXY_DATA_ACK_TIMEOUT_MS, GDFU_MAX_RETRIES)) {
             serviceRfOps();
             return; // completion handled above once rfDoneCmd fires
         }
