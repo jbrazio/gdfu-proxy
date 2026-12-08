@@ -3,6 +3,8 @@
 # ponytail: leans on espressif32 builder internals (FLASH_EXTRA_IMAGES,
 # ESP32_APP_OFFSET, __get_board_*); platform is pinned in platformio.ini and
 # every lookup below fails the build loudly if a platform bump renames them.
+import subprocess
+
 Import("env")  # noqa: F821
 
 
@@ -17,14 +19,15 @@ def merge_bin(source, target, env):
     build = env.subst("$BUILD_DIR")
     images = [x for img in extra for x in (img[0], env.subst(img[1]))]
     images += [app_offset, f"{build}/firmware.bin"]
-    if env.Execute(" ".join([
-        '"$PYTHONEXE"', '"$OBJCOPY"', "--chip", env.BoardConfig().get("build.mcu"),
-        "merge_bin", "-o", f'"{build}/firmware-merged.bin"',
+    result = subprocess.run([
+        env.subst("$PYTHONEXE"), env.subst("$OBJCOPY"), "--chip", env.BoardConfig().get("build.mcu"),
+        "merge_bin", "-o", f"{build}/firmware-merged.bin",
         "--flash_mode", flash_mode,
         "--flash_freq", flash_freq,
         "--flash_size", env.BoardConfig().get("upload.flash_size", "4MB"),
         *images,
-    ])):
+    ], check=False)
+    if result.returncode:
         raise SystemExit("merge_bin: esptool merge_bin failed")
 
 

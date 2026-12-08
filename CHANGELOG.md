@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. Format inspired
 
 ### Fixed
 
+- Build merged firmware correctly when project or package paths contain spaces.
+
 - Recover the radio after two failed DATA attempts and shorten DATA retry windows to fit the app's six-second progress timeout.
 - Resume listening for acknowledgements after unrelated or malformed radio packets.
 
