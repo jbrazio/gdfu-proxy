@@ -4,7 +4,7 @@
 
 ### About GDFU
 
-GDFU updates firmware on nRF52840 targets over a GFSK radio link. The application connects to an ESP32 proxy over BLE. The proxy sends the firmware to the target bootloader, so the phone or computer stays near the proxy rather than the target.
+GDFU updates firmware on nRF52840 targets over a GFSK radio link. The application connects to a proxy over BLE. The proxy sends the firmware to the target bootloader, so the phone or computer stays near the proxy rather than the target.
 
 ### Projects
 
@@ -12,7 +12,7 @@ GDFU updates firmware on nRF52840 targets over a GFSK radio link. The applicatio
 | --- | --- |
 | [GDFU Application](https://github.com/jbrazio/gdfu) | Web and mobile client for discovering targets and managing firmware updates |
 | [GDFU Proxy](https://github.com/jbrazio/gdfu-proxy) | ESP32 firmware bridging BLE to the GFSK radio link |
-| [GDFU Bootloader](https://github.com/jbrazio/gdfu-bootloader) | nRF52840 bootloader receiving and installing target firmware |
+| [GDFU Bootloader](https://github.com/jbrazio/gdfu-bootloader) | nRF52840 bootloader receiving and installing target firmware, and the companion proxy bootloader |
 
 ### How it works
 
@@ -20,10 +20,25 @@ GDFU updates firmware on nRF52840 targets over a GFSK radio link. The applicatio
 Application ── BLE ── Proxy ── GFSK radio ── Target bootloader
 ```
 
-1. Install the GDFU bootloader on a supported target and the proxy firmware on a supported ESP32 board.
+1. Install the GDFU bootloader on a supported target, and set up one of the two [proxy options](#proxy-options).
 2. Set the proxy and target to the same radio profile. Use hardware suited to that frequency and follow local radio regulations.
 3. Put the target into DFU mode, open the application, and connect to the proxy.
 4. Select the discovered target and a compatible firmware package, then start the update and monitor its progress.
+
+### Proxy options
+
+The proxy can run on either of two kinds of device.
+
+- **Standalone proxy.** A dedicated ESP32 board running the [GDFU Proxy](https://github.com/jbrazio/gdfu-proxy) firmware. It can store firmware packages on the board. See its [supported hardware](https://github.com/jbrazio/gdfu-proxy#supported-hardware).
+- **Companion proxy.** Your own nRF52840 companion radio running the proxy bootloader from [GDFU Bootloader](https://github.com/jbrazio/gdfu-bootloader#gdfu-proxy-bootloader). Hold the DFU button at reset to start the proxy. A plain reset runs your companion firmware as before. The board stores no packages, so the application sends each one from the phone or computer.
+
+Boards that run the companion proxy bootloader:
+
+| Board | Radio | Image | Validation |
+| --- | --- | --- | --- |
+| Heltec T114 | SX1262 | `proxy_heltec_t114-<version>` | Hardware-validated |
+
+For now the Heltec T114 is the only supported radio. One image covers the 433, 868 and 915 MHz profiles, but the board's antenna and RF front end decide which bands actually work.
 
 ## About this module
 
