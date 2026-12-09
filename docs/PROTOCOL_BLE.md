@@ -44,7 +44,7 @@ UUIDs share the `7e4c2a10-8b31-4f9d-a600-00000000xxxx` base, reserved by domain:
 | `02` | `START_DFU` | `[dfu_start_packet:16]` optional | Sends GDFU `START` over RF. The payload is the packed little-endian Nordic `dfu_start_packet_t` (`[update_mode:1][padding:3][sd_size:4][bl_size:4][app_size:4]`); `update_mode` is `0x04` with the application size, or `0x01`/`0x02`/`0x03` with SoftDevice/bootloader sizes and application size zero. The sum of the three sizes drives the proxy's progress bar. If omitted, the proxy substitutes its own application-only probe payload. A payload above 192 bytes answers error 5. |
 | `03` | `ABORT` | none | Cancels the active session or command chain and returns the proxy to `IDLE`. Accepted even while another chain is running. |
 | `04` | `RESET_RADIO` | none | Reinitializes the SX1262 and clears the transfer. |
-| `05` | `FINISH_DFU` | none | Sends GDFU `FINISH` over RF: postvalidation and activation on the target. |
+| `05` | `FINISH_DFU` | optional 1 byte flags | Sends GDFU `FINISH` over RF: postvalidation and activation on the target. Flags bit 0 lets the target activate a bootloader without the GFSK marker (a deliberate downgrade, for example to OTAFIX); the proxy forwards nonzero flags as the 1-byte `FINISH` payload. |
 
 One command chain runs at a time. A `COMMAND` write while a chain is active answers `BUSY` (the single command slot is occupied); `ABORT` is the exception and is always accepted. The `START` ACK waits 15 s because the target erases flash before acknowledging; `SET_TX_POWER` waits 10 s per attempt and `FINISH` 2 s per attempt, each up to five total transmissions.
 

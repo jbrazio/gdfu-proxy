@@ -634,7 +634,11 @@ class ProxySourceTests(unittest.TestCase):
     def test_proxy_retries_finish_within_target_ack_window(self) -> None:
         """Five 2 s FINISH attempts fit the target's 12 s re-ACK window (gdfu-bootloader)."""
         src = Path(__file__).parents[1] / "src"
-        self.assertIn("GDFU_PKT_FINISH, nullptr, 0, GDFU_FINISH_ACK_TIMEOUT_MS", (src / "main.cpp").read_text(encoding="utf-8"))
+        main = (src / "main.cpp").read_text(encoding="utf-8")
+        self.assertIn("GDFU_PKT_FINISH, &finishFlags, finishFlags ? 1u : 0u,", main)
+        self.assertIn("GDFU_FINISH_ACK_TIMEOUT_MS, GDFU_MAX_RETRIES", main)
+        # Older apps write a bare FINISH_DFU: flags default to 0 (empty FINISH).
+        self.assertIn("pendingFinishFlags = val.length() > 1 ? static_cast<uint8_t>(val[1]) : 0u;", main)
         self.assertIn("GDFU_FINISH_ACK_TIMEOUT_MS 2000u", (src / "gdfu_config.h").read_text(encoding="utf-8"))
 
 
