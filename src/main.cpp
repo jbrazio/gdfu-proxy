@@ -1614,6 +1614,8 @@ class DataCallbacks : public BLECharacteristicCallbacks {
 volatile uint8_t pendingCmd = 0;
 uint8_t pendingPayload[GDFU_MAX_PAYLOAD];
 volatile size_t pendingPayloadLen = 0;
+// FINISH_DFU option byte (bit 0: force a bootloader without the GFSK marker).
+volatile uint8_t pendingFinishFlags = 0;
 
 class CommandCallbacks : public BLECharacteristicCallbacks {
     void onWrite(BLECharacteristic *characteristic) override {
@@ -1662,7 +1664,8 @@ class CommandCallbacks : public BLECharacteristicCallbacks {
             publishStatus(STATUS_BUSY);
         } else if (cmd == 4) { // RESET_RADIO
             pendingCmd = 4;
-        } else if (cmd == 5) { // FINISH_DFU
+        } else if (cmd == 5) { // FINISH_DFU [flags]
+            pendingFinishFlags = val.length() > 1 ? static_cast<uint8_t>(val[1]) : 0u;
             pendingCmd = 5;
         }
     }
@@ -2078,8 +2081,10 @@ void loop() {
             clearTransfer();
             publishStatus(radioReady ? STATUS_IDLE : STATUS_ERROR);
         } else if (cmd == 5) { // FINISH_DFU
-            if (sendGdfuFrame(GDFU_PKT_FINISH, nullptr, 0, GDFU_FINISH_ACK_TIMEOUT_MS,
-                              GDFU_MAX_RETRIES)) {
+            // Older apps send no flags: an empty FINISH, as before.
+            uint8_t const finishFlags = pendingFinishFlags;
+            if (sendGdfuFrame(GDFU_PKT_FINISH, &finishFlags, finishFlags ? 1u : 0u,
+                              GDFU_FINISH_ACK_TIMEOUT_MS, GDFU_MAX_RETRIES)) {
                 cmdState = CMD_FINISH_WAIT;
             } else {
                 proxy_state.last_error = ERROR_RADIO;

@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file. Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow CalVer `YYYY.M.K`, with `-rcN` for release candidates.
 
+## [Unreleased]
+
+### Added
+
+- `FINISH_DFU` takes an optional flags byte. Bit 0 lets the target activate a bootloader that is not a GFSK build, for example a downgrade to OTAFIX. Older apps send no flags and keep the current behaviour.
+
 ## [2026.11.3] - 2026-11-29
 
 ### Added
