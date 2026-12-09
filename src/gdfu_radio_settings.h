@@ -5,7 +5,9 @@
 
 #include "gdfu_config.h"
 
+#ifndef GDFU_DEFAULT_PROFILE
 #define GDFU_DEFAULT_PROFILE GDFU_PROFILE_ID_433
+#endif
 #define GDFU_DEFAULT_TX_POWER_DBM 10u
 
 #ifdef __cplusplus

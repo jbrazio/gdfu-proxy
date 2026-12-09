@@ -25,6 +25,12 @@ Application ── BLE ── Proxy ── GFSK radio ── Target bootloader
 3. Put the target into DFU mode, open the application, and connect to the proxy.
 4. Select the discovered target and a compatible firmware package, then start the update and monitor its progress.
 
+## ESP32-S3 + DX-LR30 build
+
+Build this external-radio variant with `pio run -e esp32s3_dxlr30_proxy`.
+See [the wiring and validation guide](docs/ESP32S3_DXLR30.md).
+The default Heltec environment is unchanged.
+
 ## About this module
 
 GDFU Proxy is ESP32 firmware that bridges the application's BLE GATT connection to an SX1262 or SX1276 GFSK radio. It discovers target bootloaders and relays firmware-update sessions over the radio link.

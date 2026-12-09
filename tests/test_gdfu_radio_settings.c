@@ -18,14 +18,14 @@ static int failures = 0;
 static void test_missing_settings_use_defaults(void)
 {
   const gdfu_radio_settings_t settings = gdfu_radio_settings_normalize(0u, 0u);
-  CHECK(settings.profile == GDFU_PROFILE_ID_433);
+  CHECK(settings.profile == GDFU_DEFAULT_PROFILE);
   CHECK(settings.tx_power_dbm == 10u);
 }
 
 static void test_invalid_settings_use_defaults(void)
 {
   const gdfu_radio_settings_t settings = gdfu_radio_settings_normalize(99u, 23u);
-  CHECK(settings.profile == GDFU_PROFILE_ID_433);
+  CHECK(settings.profile == GDFU_DEFAULT_PROFILE);
   CHECK(settings.tx_power_dbm == 10u);
 }
 
@@ -35,7 +35,7 @@ static void test_valid_settings_are_preserved(void)
   CHECK(settings.profile == GDFU_PROFILE_ID_868);
   CHECK(settings.tx_power_dbm == 22u);
   CHECK(gdfu_radio_settings_normalize(GDFU_PROFILE_ID_915, 10u).profile == GDFU_PROFILE_ID_915);
-  CHECK(gdfu_radio_settings_normalize(4u, 10u).profile == GDFU_PROFILE_ID_433);
+  CHECK(gdfu_radio_settings_normalize(4u, 10u).profile == GDFU_DEFAULT_PROFILE);
 }
 
 int main(void)

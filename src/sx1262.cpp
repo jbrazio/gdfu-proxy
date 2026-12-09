@@ -46,9 +46,30 @@ SPIClass spi(FSPI);
 #ifndef SX1262_PIN_RXEN
 #define SX1262_PIN_RXEN SX1262_PIN_NC
 #endif
+#ifndef SX1262_PIN_TXEN
+#define SX1262_PIN_TXEN SX1262_PIN_NC
+#endif
+#ifndef SX1262_DIO2_AS_RF_SWITCH
+#define SX1262_DIO2_AS_RF_SWITCH 1
+#endif
+#ifndef SX1262_DIO3_AS_TCXO
+#define SX1262_DIO3_AS_TCXO 1
+#endif
+void setTxEnable(bool on) {
+    // Break before make for an external active-high PA/RF switch.
+    if (on && SX1262_PIN_RXEN != SX1262_PIN_NC)
+        digitalWrite(SX1262_PIN_RXEN, LOW);
+    if (SX1262_PIN_TXEN != SX1262_PIN_NC)
+        digitalWrite(SX1262_PIN_TXEN, on ? HIGH : LOW);
+}
 void setRxEnable(bool on) {
+    if (on) setTxEnable(false);
     if (SX1262_PIN_RXEN != SX1262_PIN_NC)
         digitalWrite(SX1262_PIN_RXEN, on ? HIGH : LOW);
+}
+void frontEndOff() {
+    setTxEnable(false);
+    setRxEnable(false);
 }
 
 int waitBusy(uint32_t timeout_us) {
@@ -91,6 +112,7 @@ int readCommand(const uint8_t *command, size_t command_length, uint8_t *response
 }
 
 int setStandby() {
+    frontEndOff();
     const uint8_t command[] = {OP_SET_STANDBY, 0x00};
     return writeCommand(command, sizeof(command));
 }
@@ -134,7 +156,7 @@ int writeBuffer(const uint8_t *buf, size_t length) {
 void sx1262_set_config(const SX1262Config &next_config) { config = next_config; }
 
 int sx1262_sleep() {
-    setRxEnable(false);
+    frontEndOff();
     if (waitBusy(10000) != SX1262_OK)
         return SX1262_ERR_BUSY;
     const uint8_t command[] = {OP_SET_SLEEP, 0x00};
@@ -146,9 +168,11 @@ int sx1262_init() {
     digitalWrite(config.pins.cs, HIGH);
     pinMode(config.pins.busy, INPUT);
     pinMode(config.pins.dio1, INPUT);
+    frontEndOff();
     if (SX1262_PIN_RXEN != SX1262_PIN_NC)
         pinMode(SX1262_PIN_RXEN, OUTPUT);
-    setRxEnable(false);
+    if (SX1262_PIN_TXEN != SX1262_PIN_NC)
+        pinMode(SX1262_PIN_TXEN, OUTPUT);
     if (config.pins.reset != SX1262_PIN_NC) {
         pinMode(config.pins.reset, OUTPUT);
         digitalWrite(config.pins.reset, LOW);
@@ -160,8 +184,12 @@ int sx1262_init() {
 
     if (setStandby() != SX1262_OK)
         return SX1262_ERR_SPI;
+#if SX1262_DIO3_AS_TCXO
     const uint8_t tcxo[] = {OP_SET_DIO3_AS_TCXO, 0x02, 0x00, 0x01, 0x40};
-    const uint8_t rfsw[] = {OP_SET_DIO2_AS_RF_SWITCH, 0x01};
+    if (writeCommand(tcxo, sizeof(tcxo)) != SX1262_OK)
+        return SX1262_ERR_SPI;
+#endif
+    const uint8_t rfsw[] = {OP_SET_DIO2_AS_RF_SWITCH, SX1262_DIO2_AS_RF_SWITCH};
     const uint8_t cal[] = {OP_CALIBRATE, 0x7F};
     const uint8_t cal_image[] = {
         OP_CALIBRATE_IMAGE,
@@ -169,8 +197,7 @@ int sx1262_init() {
         static_cast<uint8_t>(config.frequency_hz > 900000000u ? 0xE9 : config.frequency_hz > 800000000u ? 0xD8 : 0xDB),
     };
     const uint8_t packet_type[] = {OP_SET_PACKET_TYPE, 0x00};
-    if (writeCommand(tcxo, sizeof(tcxo)) != SX1262_OK ||
-        writeCommand(rfsw, sizeof(rfsw)) != SX1262_OK ||
+    if (writeCommand(rfsw, sizeof(rfsw)) != SX1262_OK ||
         writeCommand(cal, sizeof(cal)) != SX1262_OK)
         return SX1262_ERR_SPI;
     delay(5);
@@ -245,6 +272,7 @@ int sx1262_init() {
 }
 
 int sx1262_send_start(const uint8_t *buf, size_t length) {
+    frontEndOff();
     if (length == 0 || length > 255)
         return SX1262_ERR_PARAM;
     setRxEnable(false);
@@ -252,15 +280,20 @@ int sx1262_send_start(const uint8_t *buf, size_t length) {
         clearIrq(IRQ_TX_DONE | IRQ_TIMEOUT) != SX1262_OK || writeBuffer(buf, length) != SX1262_OK)
         return SX1262_ERR_SPI;
     const uint8_t command[] = {OP_SET_TX, 0x00, 0x00, 0x00};
-    if (writeCommand(command, sizeof(command)) != SX1262_OK)
+    setTxEnable(true);
+    if (writeCommand(command, sizeof(command)) != SX1262_OK) {
+        frontEndOff();
         return SX1262_ERR_SPI;
+    }
     return SX1262_OK;
 }
 
 int sx1262_send_poll(void) {
     uint16_t irq = 0;
-    if (getIrq(&irq) != SX1262_OK)
+    if (getIrq(&irq) != SX1262_OK) {
+        frontEndOff();
         return SX1262_ERR_SPI;
+    }
     if (irq & IRQ_TX_DONE) {
         clearIrq(IRQ_ALL);
         setStandby();
@@ -286,13 +319,18 @@ int sx1262_start_receive() {
         return SX1262_ERR_SPI;
     setRxEnable(true);
     const uint8_t command[] = {OP_SET_RX, 0xFF, 0xFF, 0xFF};
-    return writeCommand(command, sizeof(command));
+    const int result = writeCommand(command, sizeof(command));
+    if (result != SX1262_OK) frontEndOff();
+    return result;
 }
 
 int sx1262_read_received(uint8_t *buf, size_t cap, size_t *out_len, int8_t *out_rssi) {
+    frontEndOff();
     uint16_t irq = 0;
-    if (getIrq(&irq) != SX1262_OK)
+    if (getIrq(&irq) != SX1262_OK) {
+        frontEndOff();
         return SX1262_ERR_SPI;
+    }
     if (irq & IRQ_CRC_ERR) {
         clearIrq(IRQ_ALL);
         return SX1262_ERR_CRC;
