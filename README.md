@@ -12,7 +12,7 @@ GDFU updates firmware on nRF52840 targets over a GFSK radio link. The applicatio
 | --- | --- |
 | [GDFU Application](https://github.com/jbrazio/gdfu) | Web and mobile client for discovering targets and managing firmware updates |
 | [GDFU Proxy](https://github.com/jbrazio/gdfu-proxy) | ESP32 firmware bridging BLE to the GFSK radio link |
-| [GDFU Bootloader](https://github.com/jbrazio/gdfu-bootloader) | nRF52840 bootloader receiving and installing target firmware, and the companion proxy bootloader |
+| [GDFU Bootloader](https://github.com/jbrazio/gdfu-bootloader) | nRF52840 bootloader receiving and installing target firmware, and the Companion Bootloader |
 
 ### How it works
 
@@ -30,13 +30,13 @@ Application ── BLE ── Proxy ── GFSK radio ── Target bootloader
 The proxy can run on either of two kinds of device.
 
 - **Standalone proxy.** A dedicated ESP32 board running the [GDFU Proxy](https://github.com/jbrazio/gdfu-proxy) firmware. It can store firmware packages on the board. See its [supported hardware](https://github.com/jbrazio/gdfu-proxy#supported-hardware).
-- **Companion proxy.** Your own nRF52840 companion radio running the proxy bootloader from [GDFU Bootloader](https://github.com/jbrazio/gdfu-bootloader#gdfu-proxy-bootloader). Hold the DFU button at reset to start the proxy. A plain reset runs your companion firmware as before. The board stores no packages, so the application sends each one from the phone or computer.
+- **Companion Bootloader.** Your own nRF52840 companion radio running the [Companion Bootloader](https://github.com/jbrazio/gdfu-bootloader#companion-bootloader) from GDFU Bootloader. Hold the DFU button at reset to start it. A plain reset runs your companion firmware as before. The board stores no packages, so the application sends each one from the phone or computer.
 
-Boards that run the companion proxy bootloader:
+Boards that run the Companion Bootloader:
 
 | Board | Radio | Image | Validation |
 | --- | --- | --- | --- |
-| Heltec T114 | SX1262 | `proxy_heltec_t114-<version>` | Hardware-validated |
+| Heltec T114 | SX1262 | `heltec_t114_companion-<version>` | Hardware-validated |
 
 For now the Heltec T114 is the only supported radio. One image covers the 433, 868 and 915 MHz profiles, but the board's antenna and RF front end decide which bands actually work.
 
