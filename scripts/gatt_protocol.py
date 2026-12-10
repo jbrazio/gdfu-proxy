@@ -70,13 +70,20 @@ def bluetoothctl_scan_commands(adapter_address: str) -> str:
     return f"select {adapter_address}\nscan on\n"
 
 
-def proxy_address(output: str, name: str) -> str | None:
+PROXY_NAME = "GFSK DFU PROXY"
+
+def is_proxy_name(name: str | None) -> bool:
+    """ESP32 proxy: `GFSK DFU PROXY`; nRF52 companion bootloader: `GDFU 0x<MAC>`."""
+    name = (name or "").strip().upper()
+    return name == PROXY_NAME or name.startswith("GDFU 0X")
+
+def proxy_address(output: str) -> str | None:
     """Return MAC from `[NEW|CHG] Device <MAC> <name>` / `Device <MAC> <name>` lines only."""
     clean = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", output).replace("\r", "\n")
     for match in re.finditer(
         r"(?:^|\s)Device\s+((?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2})\s+(.*)$", clean, re.MULTILINE
     ):
-        if match.group(2).strip().lower() == name.lower():
+        if is_proxy_name(match.group(2)):
             return match.group(1).upper()
     return None
 
