@@ -411,7 +411,7 @@ class ProxySourceTests(unittest.TestCase):
         proxy_name = "GFSK DFU PROXY"
         firmware = (root / "src" / "main.cpp").read_text(encoding="utf-8")
         self.assertIn(f'BLEDevice::init("{proxy_name}")', firmware)
-        source = (root / "scripts" / "flasher_async.py").read_text(encoding="utf-8")
+        source = (root / "scripts" / "gatt_protocol.py").read_text(encoding="utf-8")
         self.assertIn(f'PROXY_NAME = "{proxy_name}"', source)
         self.assertIn(f'fbTitleBar("{proxy_name}")', firmware)
 

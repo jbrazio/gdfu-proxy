@@ -12,6 +12,8 @@ import select
 import subprocess
 import time
 
+from gatt_protocol import proxy_address
+
 def crc16_nordic(data: bytes) -> int:
     crc = 0xFFFF
     for b in data:
@@ -23,12 +25,11 @@ def crc16_nordic(data: bytes) -> int:
     return crc & 0xFFFF
 
 
-PROXY_NAME = "GFSK DFU PROXY"
 HCI_DEV = None
 
 
-def find_proxy_mac(adapter: str = HCI_DEV, name: str = PROXY_NAME, timeout: float = 12.0) -> str:
-    """Scan BLE for a device advertising PROXY_NAME; return its MAC address.
+def find_proxy_mac(adapter: str = HCI_DEV, timeout: float = 12.0) -> str:
+    """Scan BLE for a GDFU proxy; return its MAC address.
 
     A test-rig convenience: proxies come and go, so discovery is by name and
     the MAC is only used to open the GATT connection. bluetoothctl only prints
@@ -42,14 +43,10 @@ def find_proxy_mac(adapter: str = HCI_DEV, name: str = PROXY_NAME, timeout: floa
     devices = subprocess.run(
         ["bluetoothctl", "devices"], capture_output=True, text=True, timeout=15,
     )
-    for line in devices.stdout.splitlines():
-        if name.lower() in line.lower():
-            for token in line.split():
-                if token.count(":") == 5 and all(len(p) == 2 for p in token.split(":")):
-                    return token.upper()
-    raise SystemExit(f"ERROR: no BLE device advertising '{name}' found in {timeout:.0f}s")
-
-
+    mac = proxy_address(devices.stdout)
+    if mac is None:
+        raise SystemExit(f"ERROR: no GDFU proxy found in {timeout:.0f}s")
+    return mac
 
 class AsyncGatt:
     def __init__(self, mac: str, adapter: str = HCI_DEV):
