@@ -9,12 +9,14 @@
 #include <freertos/semphr.h>
 #include <freertos/task.h>
 #include <driver/gpio.h>
+#include <esp_mac.h>
 #include <esp_sleep.h>
 #include <Wire.h>
 
 #include <array>
 #include <string>
 
+#include "gdfu_ble_name.h"
 #include "gdfu_config.h"
 #include "gdfu_file.h"
 #include "gdfu_frame.h"
@@ -1824,7 +1826,12 @@ void setup() {
     DEBUG_SERIAL("[BOOT] radio init: %d\n", initState);
     updateOled(true);
 
-    BLEDevice::init("GFSK DFU PROXY");
+    // "GDFU 0x<tag>", hashed from the BLE address; the Companion Bootloader names itself the same way.
+    uint8_t bleAddress[6];
+    esp_read_mac(bleAddress, ESP_MAC_BT);
+    char bleName[GDFU_BLE_NAME_SIZE];
+    gdfu_ble_name_format(bleName, bleAddress);
+    BLEDevice::init(bleName);
     BLEDevice::setMTU(247); // file blocks are up to 164 B; avoid relying on long reads/writes
     pServer = BLEDevice::createServer();
     pServer->setCallbacks(new ServerCallbacks());
@@ -1894,7 +1901,7 @@ void setup() {
     advertising->addServiceUUID(SERVICE_UUID);
     advertising->setScanResponse(true);
     BLEDevice::startAdvertising();
-    DEBUG_PRINTLN("BLE advertising GFSK DFU PROXY started");
+    DEBUG_SERIAL("BLE advertising %s started\n", bleName);
 }
 
 void loop() {
