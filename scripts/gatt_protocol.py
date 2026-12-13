@@ -73,7 +73,7 @@ def bluetoothctl_scan_commands(adapter_address: str) -> str:
 PROXY_NAME = "GFSK DFU PROXY"  # proxies and Companion Bootloaders released before the hashed name
 
 def is_proxy_name(name: str | None) -> bool:
-    """ESP32 proxy and Companion Bootloader: `GDFU 0x<tag>`; older releases: `GFSK DFU PROXY`."""
+    """ESP32 proxy and Companion Bootloader: `GDFU 0x<hex>`; releases before 2026.12.2: `GFSK DFU PROXY`."""
     name = (name or "").strip().upper()
     return name == PROXY_NAME or name.startswith("GDFU 0X")
 
