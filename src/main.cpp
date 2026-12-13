@@ -343,6 +343,9 @@ void fbText(uint8_t x, uint8_t page, const char *text) {
     }
 }
 
+// Advertised BLE name and OLED title, "GDFU 0xCDDEEFF"; set in setup() before the first OLED update.
+static char bleName[GDFU_BLE_NAME_SIZE] = "";
+
 // Draw the title bar: lit band with 2px dark padding above and below,
 // dark text inside (inverted). Spans y=2..13 (pages 0-1).
 void fbTitleBar(const char *text) {
@@ -410,7 +413,7 @@ void updateOled(bool force = false) {
 
     memset(oledFrame, 0, sizeof(oledFrame));
 
-    fbTitleBar("GFSK DFU PROXY");
+    fbTitleBar(bleName);
 
     char line[24];
 
@@ -1817,6 +1820,10 @@ void setup() {
     digitalWrite(PIN_VEXT, LOW);
     delay(10);
 #endif
+    // "GDFU 0xCDDEEFF" from the BT address, also the OLED title; the Companion Bootloader names itself the same way.
+    uint8_t bleAddress[6];
+    esp_read_mac(bleAddress, ESP_MAC_BT);
+    gdfu_ble_name_format(bleName, bleAddress);
     initOled();
     DEBUG_PRINTLN("[BOOT] NVS");
     loadRadioSettings();
@@ -1826,11 +1833,6 @@ void setup() {
     DEBUG_SERIAL("[BOOT] radio init: %d\n", initState);
     updateOled(true);
 
-    // "GDFU 0x<tag>", hashed from the BLE address; the Companion Bootloader names itself the same way.
-    uint8_t bleAddress[6];
-    esp_read_mac(bleAddress, ESP_MAC_BT);
-    char bleName[GDFU_BLE_NAME_SIZE];
-    gdfu_ble_name_format(bleName, bleAddress);
     BLEDevice::init(bleName);
     BLEDevice::setMTU(247); // file blocks are up to 164 B; avoid relying on long reads/writes
     pServer = BLEDevice::createServer();

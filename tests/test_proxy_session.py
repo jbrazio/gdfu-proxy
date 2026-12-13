@@ -68,7 +68,7 @@ class ProxySessionTests(unittest.TestCase):
             subprocess.run([str(binary)], check=True)
 
 
-    def test_ble_name_hashes_the_bt_address(self) -> None:
+    def test_ble_name_uses_the_bt_address_tail(self) -> None:
         """Catches the advertised name drifting from the Companion Bootloader and the app."""
         root = Path(__file__).parents[1]
         src = root / "src"

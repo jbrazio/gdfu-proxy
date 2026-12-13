@@ -23,7 +23,7 @@ CI does not build the proxy firmware.
 
 ## Responsibilities
 
-- BLE GATT server advertising `GDFU 0x<tag>` (contract: [BLE protocol](PROTOCOL_BLE.md)).
+- BLE GATT server advertising `GDFU 0xCDDEEFF`, also the OLED title (contract: [BLE protocol](PROTOCOL_BLE.md)).
 - Raw SX1262 bridge (RF contract: [GDFU RF protocol](https://github.com/jbrazio/gdfu-bootloader/blob/master/docs/PROTOCOL_DFU_GFSK.md)).
 - Target discovery, bounded queueing of BLE data, stop-and-wait RF forwarding, retries and deadlines, LittleFS package cache, OLED diagnostics.
 
