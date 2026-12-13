@@ -68,5 +68,19 @@ class ProxySessionTests(unittest.TestCase):
             subprocess.run([str(binary)], check=True)
 
 
+    def test_ble_name_hashes_the_bt_address(self) -> None:
+        """Catches the advertised name drifting from the Companion Bootloader and the app."""
+        root = Path(__file__).parents[1]
+        src = root / "src"
+        with tempfile.TemporaryDirectory() as output:
+            binary = Path(output) / "gdfu-ble-name-test"
+            subprocess.run(
+                ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", str(src),
+                 str(root / "tests" / "test_gdfu_ble_name.c"),
+                 str(src / "gdfu_ble_name.c"), "-o", str(binary)],
+                check=True,
+            )
+            subprocess.run([str(binary)], check=True)
+
 if __name__ == "__main__":
     unittest.main()
