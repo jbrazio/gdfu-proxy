@@ -136,7 +136,7 @@ handle: 0x0038, uuid: 7e4c2a10-8b31-4f9d-a600-000000000031
         )
         self.assertEqual(proxy_address(output), "10:51:DB:2B:06:91")
         self.assertIsNone(proxy_address("[GFSK DFU PROXY]> select 68:EC:C5:8F:97:0A\n"))
-        self.assertEqual(proxy_address("Device F0:0D:CA:FE:BE:EF GDFU 0x6f90eba\n"), "F0:0D:CA:FE:BE:EF")
+        self.assertEqual(proxy_address("Device F0:0D:CA:FE:BE:EF GDFU 0xAFEBEEF\n"), "F0:0D:CA:FE:BE:EF")
         self.assertIsNone(proxy_address("Device F0:0D:CA:FE:BE:EF GDFU\n"))
 
 

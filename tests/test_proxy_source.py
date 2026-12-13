@@ -405,15 +405,16 @@ class ProxySourceTests(unittest.TestCase):
             self.assertIn(uuid, source)
         self.assertNotIn("0000gdf", source.lower())
 
-    def test_proxy_advertises_the_hashed_gdfu_name(self) -> None:
-        """Catches the firmware advertising a fixed name instead of `GDFU 0x<tag>` from its BT address."""
+    def test_proxy_advertises_the_gdfu_address_name(self) -> None:
+        """Catches the firmware advertising or titling a fixed name instead of `GDFU 0xCDDEEFF` from its BT address."""
         root = Path(__file__).parents[1]
         firmware = (root / "src" / "main.cpp").read_text(encoding="utf-8")
         self.assertIn("esp_read_mac(bleAddress, ESP_MAC_BT);", firmware)
         self.assertIn("gdfu_ble_name_format(bleName, bleAddress);", firmware)
         self.assertIn("BLEDevice::init(bleName);", firmware)
         self.assertNotIn('BLEDevice::init("', firmware)
-        self.assertIn('fbTitleBar("GFSK DFU PROXY")', firmware)
+        self.assertIn("fbTitleBar(bleName);", firmware)
+        self.assertLess(firmware.index("gdfu_ble_name_format(bleName, bleAddress);"), firmware.index("updateOled(true);"))
 
     def test_proxy_keeps_receiver_active_between_beacons(self) -> None:
         """Catches short RX slices missing a target's brief GFSK preamble."""

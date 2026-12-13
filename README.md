@@ -46,7 +46,7 @@ GDFU Proxy is ESP32 firmware that bridges the application's BLE GATT connection 
 
 ### Key features
 
-- BLE advertising as `GDFU 0x<tag>`, where `<tag>` is the first 7 hex digits of the SHA-256 of the BLE address. The service has target discovery and DFU control, data, and status characteristics.
+- BLE advertising as `GDFU 0x` and the last 7 hex digits of the BLE address, e.g. `GDFU 0xAFEBEEF` for `F0:0D:CA:FE:BE:EF`. The OLED title shows the same name. The service has target discovery and DFU control, data, and status characteristics.
 - Configurable radio profile and TX power, persisted across restarts.
 - Local firmware-package storage in LittleFS with BLE file management.
 - OLED display showing link state, transfer progress, and the last error.
