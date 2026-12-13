@@ -9,6 +9,8 @@ import time
 import zipfile
 
 from gatt_protocol import (
+    PROXY_NAME,
+    is_proxy_name,
     COMMAND_UUID,
     DATA_UUID,
     DISCOVERY_UUID,
@@ -18,7 +20,6 @@ from gatt_protocol import (
     select_live_target,
 )
 
-PROXY_NAME = "GFSK DFU PROXY"
 CHUNK_SIZE = 192
 MAX_QUEUE_CHUNKS = 8
 
@@ -34,17 +35,17 @@ def crc16_nordic(data: bytes) -> int:
     return crc & 0xFFFF
 
 
-async def find_proxy_device(scanner, name: str = PROXY_NAME, timeout: float = 12.0):
+async def find_proxy_device(scanner, timeout: float = 12.0):
     """Return first BLE device advertising the configured proxy name.
 
     Uses find_device_by_filter so scanning stops at the first match and
     advertisement local_name is honoured (macOS caches device.name=None)."""
     device = await scanner.find_device_by_filter(
-        lambda d, ad: (ad.local_name or d.name or "").lower() == name.lower(),
+        lambda d, ad: is_proxy_name(ad.local_name or d.name),
         timeout=timeout,
     )
     if device is None:
-        raise SystemExit(f"ERROR: no BLE device advertising '{name}' found in {timeout:.0f}s")
+        raise SystemExit(f"ERROR: no GDFU proxy found in {timeout:.0f}s")
     return device
 
 
@@ -188,7 +189,7 @@ async def main() -> None:
     print(f"Computed image CRC16: 0x{crc16_nordic(image):04X}")
 
     device = await find_proxy_device(BleakScanner)
-    print(f"\n[1] Connecting to proxy {PROXY_NAME} at {device.address}...")
+    print(f"\n[1] Connecting to proxy {device.name or PROXY_NAME} at {device.address}...")
     gatt = BleakGatt(device, BleakClient)
     try:
         await gatt.connect()

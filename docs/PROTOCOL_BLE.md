@@ -5,7 +5,7 @@ GATT contract exposed by the ESP32 proxy. The BLE link transports GDFU commands 
 ## Service
 
 - Service UUID: `7e4c2a10-8b31-4f9d-a600-000000000000`
-- Advertised name: `GFSK DFU PROXY`
+- Advertised name: `GDFU 0x<tag>`. `<tag>` is the first 7 lowercase hex digits of SHA-256 over the 6 BLE address bytes, most significant byte first, in `AA:BB:CC:DD:EE:FF` order. Address `F0:0D:CA:FE:BE:EF` gives `GDFU 0x6f90eba`. The Companion Bootloader uses the same scheme on its advertised address. Releases before this change advertise `GFSK DFU PROXY`; clients should accept both.
 - Requested MTU: 247
 - All multibyte values are big-endian unless stated otherwise.
 

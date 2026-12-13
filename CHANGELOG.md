@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file. Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow CalVer `YYYY.M.K`, with `-rcN` for release candidates.
 
+## [2026.12.2] - 2026-12-13
+
+### Changed
+
+- The proxy now advertises over BLE as `GDFU 0x<tag>` instead of `GFSK DFU PROXY`, so you can tell several proxies apart in a scan. `<tag>` is the first 7 hex digits of the SHA-256 of its BLE address, e.g. `GDFU 0x6f90eba`. The Companion Bootloader uses the same scheme. The OLED title stays `GFSK DFU PROXY`.
+
 ## [2026.12.1] - 2026-12-09
 
 ### Added
