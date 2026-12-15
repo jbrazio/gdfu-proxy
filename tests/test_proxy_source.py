@@ -625,6 +625,16 @@ class ProxySourceTests(unittest.TestCase):
         self.assertIn("cmdState = CMD_NONE", cleanup)
         self.assertIn("rfDoneCmd = 0", cleanup)
 
+    def test_app_abort_while_streaming_reaches_the_target(self) -> None:
+        """An in-flight DATA op makes sendGdfuFrame refuse; drop it before the ABORT."""
+        source = (Path(__file__).parents[1] / "src" / "main.cpp").read_text(encoding="utf-8")
+        loop = source[source.index("void loop()") :]
+        branch = loop[loop.index("} else if (cmd == 3) { // ABORT") :]
+        branch = branch[: branch.index("} else if (cmd == 4)")]
+        cancel = branch.index("cancelRfOperation();")
+        abort = branch.index("sendGdfuFrame(GDFU_PKT_ABORT")
+        self.assertLess(cancel, abort)
+
     def test_command_payload_is_bounded_before_copy(self) -> None:
         """Large-MTU BLE writes must not overflow pendingPayload or rfOpPayload."""
         source = (Path(__file__).parents[1] / "src" / "main.cpp").read_text(encoding="utf-8")

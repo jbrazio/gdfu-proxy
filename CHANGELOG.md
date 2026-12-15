@@ -12,6 +12,10 @@ All notable changes to this project are documented in this file. Format inspired
 
 - Firmware updates are faster on a lossy link. When a data frame or its ACK is lost, the proxy resends after 100 ms instead of 2 s, and tries up to 40 times (about 5 s) before reporting an error. Works with every released bootloader.
 
+### Fixed
+
+- An `ABORT` from the app during streaming now reaches the target. The proxy used to drop it, so the target stayed in the old session and didn't show up in discovery for 30 s.
+
 ## [2026.12.3] - 2026-12-13
 
 ### Changed
