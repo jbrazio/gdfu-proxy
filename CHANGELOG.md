@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file. Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow CalVer `YYYY.M.K`, with `-rcN` for release candidates.
 
+## [Unreleased]
+
+### Changed
+
+- Firmware updates are faster on a lossy link. When a data frame or its ACK is lost, the proxy resends after 100 ms instead of 2 s, and tries up to 40 times (about 5 s) before reporting an error. Works with every released bootloader.
+
 ## [2026.12.3] - 2026-12-13
 
 ### Changed
