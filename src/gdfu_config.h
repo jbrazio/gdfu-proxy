@@ -13,6 +13,16 @@
 // transmissions keep the per-frame retry budget near 5 s.
 #define GDFU_DATA_RETRY_TIMEOUT_MS 100u
 #define GDFU_DATA_MAX_TX 40u
+
+// Fast link (BEACON capability bit 0, agreed in SET_TX_POWER). Both radios keep
+// the TCXO running, a reply goes out GDFU_FAST_TURNAROUND_US after the frame it
+// answers instead of about 8 ms, and the proxy sends up to GDFU_WINDOW_FRAMES
+// DATA frames per ACK. The app keeps 8 chunks unconfirmed, so bursts of 4 let
+// it refill one half of the queue over BLE while the other half is on air.
+// SX1262 boards only.
+#define GDFU_CAP_FAST_LINK 0x01u
+#define GDFU_FAST_TURNAROUND_US 3000u
+#define GDFU_WINDOW_FRAMES 4u
 #define GDFU_CONTROL_TIMEOUT_MS 10000u
 #define GDFU_FINISH_ACK_TIMEOUT_MS 2000u
 #define GDFU_MAX_RETRIES 5u

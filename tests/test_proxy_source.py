@@ -269,7 +269,10 @@ class ProxySourceTests(unittest.TestCase):
         flow = source[start_wait:finish_wait]
         power = flow.index("sendGdfuFrame(GDFU_PKT_SET_TX_POWER")
         streaming = flow.index("publishStatus(STATUS_STREAMING)")
-        self.assertIn("&txPowerDbm, 1", flow)
+        # [dBm], plus the fast-link offer only for a target whose beacon announced it.
+        self.assertIn("const uint8_t power[2] = {txPowerDbm, GDFU_CAP_FAST_LINK};", flow)
+        self.assertIn("gdfu_proxy_target_caps(&proxy_state) & GDFU_CAP_FAST_LINK", flow)
+        self.assertIn("power, offer ? 2 : 1", flow)
         self.assertLess(power, streaming)
         # A failed power sync must tear the session down so INIT/DATA writes
         # are rejected by the phase gate, not streamed at unsynchronized power.
@@ -361,8 +364,9 @@ class ProxySourceTests(unittest.TestCase):
             "MAX_QUEUE_CHUNKS = 8",
             "RADIO_START_RECEIVE()",
             "RADIO_READ_RECEIVED(rx_buf, sizeof(rx_buf)",
-            "sendGdfuFrame(GDFU_PKT_DATA",
-            "confirmed_bytes += frame.length",
+            "startDataBurst()",
+            "end + queue[done].length <= proxy_state.confirmed_offset",
+            "confirmed_bytes += end - burstOffset",
         ):
             self.assertIn(token, source)
 
@@ -450,7 +454,7 @@ class ProxySourceTests(unittest.TestCase):
         """loop() must never sit inside a blocking RF TX/ACK wait."""
         source = (Path(__file__).parents[1] / "src" / "main.cpp").read_text(encoding="utf-8")
         self.assertNotIn("sx1262_send(", source)
-        self.assertIn("RADIO_SEND_START(", source)
+        self.assertIn("RADIO_SEND_START_EX(", source)
         self.assertIn("RADIO_SEND_POLL(", source)
         self.assertIn("rfOpFailAttempt()", source)
         # Every TX-stage failure must reach the common retry/finish path;
@@ -501,8 +505,39 @@ class ProxySourceTests(unittest.TestCase):
         self.assertIn("#define GDFU_DATA_MAX_TX 40u", config)
         self.assertIn("#define GDFU_DATA_ACK_TIMEOUT_MS 2000u", config)
         main = (src / "main.cpp").read_text(encoding="utf-8")
-        self.assertIn("GDFU_DATA_RETRY_TIMEOUT_MS, GDFU_DATA_MAX_TX", main)
+        burst = main[main.index("static bool startDataBurst()") :]
+        burst = burst[: burst.index("\n}\n")]
+        self.assertIn("rfOpTimeoutMs = GDFU_DATA_RETRY_TIMEOUT_MS;", burst)
+        self.assertIn("if (dataTx < GDFU_DATA_MAX_TX)", main)
         self.assertNotIn("GDFU_DATA_ACK_TIMEOUT_MS, GDFU_MAX_RETRIES", main)
+
+    def test_fast_link_keeps_old_timing_unless_agreed(self) -> None:
+        """Catches a proxy answering an older target before it can listen (TCXO restart skipped)."""
+        src = Path(__file__).parents[1] / "src"
+        driver = (src / "sx1262.cpp").read_text(encoding="utf-8")
+        # TCXO stays on after TX; old timing goes through STDBY_RC before SetTx.
+        self.assertIn("{OP_SET_RX_TX_FALLBACK_MODE, 0x30}", driver)
+        self.assertIn("const uint8_t command[] = {OP_SET_STANDBY, 0x01};", driver)
+        self.assertIn("(fast ? setStandby() : setStandbyRc())", driver)
+        self.assertIn("micros() - lastRxUs < GDFU_FAST_TURNAROUND_US", driver)
+        main = (src / "main.cpp").read_text(encoding="utf-8")
+        # Offered only to a target whose beacon announced it, used only once the target agreed.
+        self.assertIn("bcn.length > 1 ? bcn.payload[1] : 0u", main)
+        self.assertIn("fastLink = RADIO_FAST_LINK && (rfAckCaps & GDFU_CAP_FAST_LINK) != 0;", main)
+        self.assertIn("RADIO_SEND_START_EX(rfOpFrame, rfOpFrameLen, fastLink)", main)
+        clear = main[main.index("void clearTransfer()") :]
+        self.assertIn("fastLink = false;", clear[: clear.index("\n}\n")])
+        # Bursts: MORE only on the fast link, never on the init packet, at most GDFU_WINDOW_FRAMES.
+        load = main[main.index("static void loadBurstFrame()") :]
+        load = load[: load.index("\n}\n")]
+        self.assertIn("fastLink && offset != 0 && i + 1 < queueCount && i + 1 < GDFU_WINDOW_FRAMES", load)
+        config = (src / "gdfu_config.h").read_text(encoding="utf-8")
+        self.assertIn("#define GDFU_WINDOW_FRAMES 4u", config)
+
+    def test_proxy_codec_accepts_only_the_more_flag(self) -> None:
+        """Catches the proxy codec drifting from the bootloader's flag rule."""
+        frame_c = (Path(__file__).parents[1] / "src" / "gdfu_frame.c").read_text(encoding="utf-8")
+        self.assertIn("(buf[7] & (uint8_t)~GDFU_FLAGS_KNOWN) != 0u", frame_c)
 
     def test_disconnect_abort_retries_over_rf(self) -> None:
         """Disconnect recovery must tolerate lost ABORT frames."""
