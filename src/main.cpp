@@ -2187,6 +2187,11 @@ void loop() {
             // completion regardless of the RF result. With no active session
             // there is nothing to abort on-air; resetting immediately keeps
             // the 10 s ACK window from blocking follow-up commands.
+            // While streaming, a DATA op is almost always in flight, and
+            // sendGdfuFrame refuses a second op. Cancel it first, or the target
+            // keeps its session until the 30 s idle timeout.
+            if (proxy_state.phase != GDFU_PROXY_IDLE)
+                cancelRfOperation();
             if (proxy_state.phase != GDFU_PROXY_IDLE &&
                 sendGdfuFrame(GDFU_PKT_ABORT, nullptr, 0, GDFU_CONTROL_TIMEOUT_MS, 1)) {
                 cmdState = CMD_ABORT_WAIT;
