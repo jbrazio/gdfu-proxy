@@ -7,7 +7,12 @@
 #define GDFU_MAX_PAYLOAD 192u
 #define GDFU_BEACON_INTERVAL_MS 5000u
 #define GDFU_SESSION_TIMEOUT_MS 30000u
-#define GDFU_DATA_ACK_TIMEOUT_MS 2000u
+#define GDFU_DATA_ACK_TIMEOUT_MS 2000u // target: receive window per idle tick
+// Proxy, per DATA attempt (transmit and ACK window). A DATA round trip takes
+// under 15 ms, so a lost frame is resent after 100 ms instead of 2 s; 40 total
+// transmissions keep the per-frame retry budget near 5 s.
+#define GDFU_DATA_RETRY_TIMEOUT_MS 100u
+#define GDFU_DATA_MAX_TX 40u
 #define GDFU_CONTROL_TIMEOUT_MS 10000u
 #define GDFU_FINISH_ACK_TIMEOUT_MS 2000u
 #define GDFU_MAX_RETRIES 5u

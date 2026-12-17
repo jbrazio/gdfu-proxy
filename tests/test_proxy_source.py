@@ -493,6 +493,17 @@ class ProxySourceTests(unittest.TestCase):
         update = source[source.index("void updateOled(") : source.index("void initOled()")]
         self.assertIn("if (rfOpKind != RF_OP_NONE)", update)
 
+    def test_data_retry_budget_is_fast_and_about_five_seconds(self) -> None:
+        """DATA resends after 100 ms (round trip < 15 ms), 40 sends ~ 5 s."""
+        src = Path(__file__).parents[1] / "src"
+        config = (src / "gdfu_config.h").read_text(encoding="utf-8")
+        self.assertIn("#define GDFU_DATA_RETRY_TIMEOUT_MS 100u", config)
+        self.assertIn("#define GDFU_DATA_MAX_TX 40u", config)
+        self.assertIn("#define GDFU_DATA_ACK_TIMEOUT_MS 2000u", config)
+        main = (src / "main.cpp").read_text(encoding="utf-8")
+        self.assertIn("GDFU_DATA_RETRY_TIMEOUT_MS, GDFU_DATA_MAX_TX", main)
+        self.assertNotIn("GDFU_DATA_ACK_TIMEOUT_MS, GDFU_MAX_RETRIES", main)
+
     def test_disconnect_abort_retries_over_rf(self) -> None:
         """Disconnect recovery must tolerate lost ABORT frames."""
         source = (Path(__file__).parents[1] / "src" / "main.cpp").read_text(encoding="utf-8")
