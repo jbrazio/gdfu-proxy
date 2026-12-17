@@ -20,19 +20,19 @@ static void test_beacon_ttl_and_capacity(void)
   gdfu_proxy_state_t s;
   gdfu_proxy_init(&s);
 
-  gdfu_proxy_on_beacon(&s, 0x01020304u, 1, 0, -60, 1000u);
-  gdfu_proxy_on_beacon(&s, 0x05060708u, 2, 7, -70, 2000u);
+  gdfu_proxy_on_beacon(&s, 0x01020304u, 1, 0, 0, -60, 1000u);
+  gdfu_proxy_on_beacon(&s, 0x05060708u, 2, 7, 0, -70, 2000u);
   CHECK(s.beacons[0].board == 0 && s.beacons[1].board == 7);
   CHECK(gdfu_proxy_live_beacons(&s, 6000u) == 2);
   CHECK(gdfu_proxy_live_beacons(&s, 16500u) == 1); /* first beacon expired at 1000+15000 */
 
   for (uint32_t i = 1; i <= GDFU_PROXY_DISCOVERY_CAPACITY; ++i)
   {
-    gdfu_proxy_on_beacon(&s, 0x1000u + i, 1, 0, -50, 7000u + i);
+    gdfu_proxy_on_beacon(&s, 0x1000u + i, 1, 0, 0, -50, 7000u + i);
   }
   CHECK(s.beacon_count == GDFU_PROXY_DISCOVERY_CAPACITY);
   /* inserting one more when full evicts the oldest (target 0x1001) */
-  gdfu_proxy_on_beacon(&s, 0x2000u, 1, 0, -50, 7100u);
+  gdfu_proxy_on_beacon(&s, 0x2000u, 1, 0, 0, -50, 7100u);
   CHECK(s.beacon_count == GDFU_PROXY_DISCOVERY_CAPACITY);
   bool oldest_gone = true;
   for (size_t i = 0; i < s.beacon_count; ++i)
@@ -42,18 +42,32 @@ static void test_beacon_ttl_and_capacity(void)
   CHECK(oldest_gone);
 }
 
+static void test_selected_target_caps(void)
+{
+  gdfu_proxy_state_t s;
+  gdfu_proxy_init(&s);
+  gdfu_proxy_on_beacon(&s, 0x01020304u, 1, 1, GDFU_CAP_FAST_LINK, -60, 100u);
+  gdfu_proxy_on_beacon(&s, 0x05060708u, 1, 1, 0, -60, 100u);
+  CHECK(gdfu_proxy_target_caps(&s) == 0u); /* nothing selected */
+  CHECK(gdfu_proxy_select_target(&s, 0x01020304u, 200u));
+  CHECK(gdfu_proxy_target_caps(&s) == GDFU_CAP_FAST_LINK);
+  /* A later beacon from an older bootloader (after a downgrade) clears it. */
+  gdfu_proxy_on_beacon(&s, 0x01020304u, 1, 1, 0, -60, 300u);
+  CHECK(gdfu_proxy_target_caps(&s) == 0u);
+}
+
 static void test_select_requires_live_beacon(void)
 {
   gdfu_proxy_state_t s;
   gdfu_proxy_init(&s);
-  gdfu_proxy_on_beacon(&s, 0xAABBCCDDu, 1, 0, -55, 100u);
+  gdfu_proxy_on_beacon(&s, 0xAABBCCDDu, 1, 0, 0, -55, 100u);
   CHECK(gdfu_proxy_select_target(&s, 0xAABBCCDDu, 300u));
   CHECK(s.phase == GDFU_PROXY_SELECTED);
   CHECK(!gdfu_proxy_select_target(&s, 0xDEADBEEFu, 400u));
   /* beacon older than TTL cannot be selected */
   gdfu_proxy_state_t t;
   gdfu_proxy_init(&t);
-  gdfu_proxy_on_beacon(&t, 0x11223344u, 1, 0, -55, 100u);
+  gdfu_proxy_on_beacon(&t, 0x11223344u, 1, 0, 0, -55, 100u);
   CHECK(!gdfu_proxy_select_target(&t, 0x11223344u, 100u + GDFU_PROXY_DISCOVERY_TTL_MS + 1u));
 }
 
@@ -62,7 +76,7 @@ static void test_start_session_rules(void)
   gdfu_proxy_state_t s;
   gdfu_proxy_init(&s);
   CHECK(!gdfu_proxy_start_session(&s, 42u, 10u)); /* no selection */
-  gdfu_proxy_on_beacon(&s, 0xAABBCCDDu, 1, 0, -55, 10u);
+  gdfu_proxy_on_beacon(&s, 0xAABBCCDDu, 1, 0, 0, -55, 10u);
   CHECK(gdfu_proxy_select_target(&s, 0xAABBCCDDu, 20u));
   CHECK(!gdfu_proxy_start_session(&s, 0u, 30u)); /* zero session invalid */
   CHECK(gdfu_proxy_start_session(&s, 42u, 30u));
@@ -75,7 +89,7 @@ static void test_ack_advances_and_retries(void)
 {
   gdfu_proxy_state_t s;
   gdfu_proxy_init(&s);
-  gdfu_proxy_on_beacon(&s, 1u, 1, 0, -50, 0u);
+  gdfu_proxy_on_beacon(&s, 1u, 1, 0, 0, -50, 0u);
   gdfu_proxy_select_target(&s, 1u, 0u);
   gdfu_proxy_start_session(&s, 7u, 0u);
   s.next_sequence = 3u;
@@ -109,7 +123,7 @@ static void test_nack_is_terminal_protocol_result(void)
 {
   gdfu_proxy_state_t s;
   gdfu_proxy_init(&s);
-  gdfu_proxy_on_beacon(&s, 1u, 1, 0, -50, 0u);
+  gdfu_proxy_on_beacon(&s, 1u, 1, 0, 0, -50, 0u);
   gdfu_proxy_select_target(&s, 1u, 0u);
   gdfu_proxy_start_session(&s, 7u, 0u);
 
@@ -123,7 +137,7 @@ static void test_session_expiry_and_abort(void)
 {
   gdfu_proxy_state_t s;
   gdfu_proxy_init(&s);
-  gdfu_proxy_on_beacon(&s, 1u, 1, 0, -50, 0u);
+  gdfu_proxy_on_beacon(&s, 1u, 1, 0, 0, -50, 0u);
   gdfu_proxy_select_target(&s, 1u, 0u);
   gdfu_proxy_start_session(&s, 9u, 100u);
   gdfu_proxy_on_peer_traffic(&s, 20000u);
@@ -149,10 +163,10 @@ static void test_two_proxies_independent_selection(void)
   gdfu_proxy_init(&b);
 
   /* Same two beacons reach both proxies. */
-  gdfu_proxy_on_beacon(&a, 0xAAAA0001u, 1, 0, -60, 100u);
-  gdfu_proxy_on_beacon(&a, 0xAAAA0002u, 1, 0, -70, 110u);
-  gdfu_proxy_on_beacon(&b, 0xAAAA0001u, 1, 0, -65, 100u);
-  gdfu_proxy_on_beacon(&b, 0xAAAA0002u, 1, 0, -75, 110u);
+  gdfu_proxy_on_beacon(&a, 0xAAAA0001u, 1, 0, 0, -60, 100u);
+  gdfu_proxy_on_beacon(&a, 0xAAAA0002u, 1, 0, 0, -70, 110u);
+  gdfu_proxy_on_beacon(&b, 0xAAAA0001u, 1, 0, 0, -65, 100u);
+  gdfu_proxy_on_beacon(&b, 0xAAAA0002u, 1, 0, 0, -75, 110u);
 
   /* A selects target 1, B selects target 2 — independent. */
   CHECK(gdfu_proxy_select_target(&a, 0xAAAA0001u, 200u));
@@ -192,6 +206,7 @@ static void test_two_proxies_independent_selection(void)
 int main(void)
 {
   test_beacon_ttl_and_capacity();
+  test_selected_target_caps();
   test_select_requires_live_beacon();
   test_start_session_rules();
   test_ack_advances_and_retries();

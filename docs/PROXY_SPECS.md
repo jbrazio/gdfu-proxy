@@ -25,7 +25,7 @@ CI does not build the proxy firmware.
 
 - BLE GATT server advertising `GDFU 0xCDDEEFF`, also the OLED title (contract: [BLE protocol](PROTOCOL_BLE.md)).
 - Raw SX1262 bridge (RF contract: [GDFU RF protocol](https://github.com/jbrazio/gdfu-bootloader/blob/master/docs/PROTOCOL_DFU_GFSK.md)).
-- Target discovery, bounded queueing of BLE data, stop-and-wait RF forwarding, retries and deadlines, LittleFS package cache, OLED diagnostics.
+- Target discovery, bounded queueing of BLE data, RF forwarding with one ACK per frame or per burst, retries and deadlines, LittleFS package cache, OLED diagnostics.
 
 ## Radio driver
 
@@ -35,22 +35,26 @@ RF operation is nonblocking: `sx1262_send_start` arms a transmit, `sx1262_send_p
 
 ## Target discovery
 
-The proxy decodes beacons and caches them in a table of 16 entries with a 15 s TTL. Each entry keeps the beacon's board ID, or 0 when an older bootloader sends none. When the table is full, the oldest entry goes. `TARGET_DISCOVERY` is republished every second with each entry's remaining TTL, so a BLE read never exposes an expired snapshot.
+The proxy decodes beacons and caches them in a table of 16 entries with a 15 s TTL. Each entry keeps the beacon's board ID and capabilities, or 0 when an older bootloader sends none. When the table is full, the oldest entry goes. `TARGET_DISCOVERY` is republished every second with each entry's remaining TTL, so a BLE read never exposes an expired snapshot.
 
-## Queue and stop-and-wait RF
+## Queue and RF window
 
-The proxy queues at most 8 BLE chunks (`MAX_QUEUE_CHUNKS = 8`), 1,536 bytes at the 192-byte maximum chunk. When the queue is full, further `DATA_STREAM` writes are dropped and `STATUS` reports `BUSY`; an acknowledged frame pops the head and frees space.
+The proxy queues at most 8 BLE chunks (`MAX_QUEUE_CHUNKS = 8`), 1,536 bytes at the 192-byte maximum chunk. When the queue is full, further `DATA_STREAM` writes are dropped and `STATUS` reports `BUSY`; an ACK pops every chunk its confirmed offset covers and frees space.
 
-The RF side is strict stop-and-wait: exactly one frame is in flight, and the next `DATA` frame is armed only after the previous one is acknowledged. Queue capacity and the RF in-flight window are separate limits.
+With a target on older firmware the RF side is stop-and-wait: one frame is in flight, and the next `DATA` frame goes out only after the previous one is acknowledged. When both ends support the fast link, the proxy sends up to 4 `DATA` frames back to back (`GDFU_WINDOW_FRAMES`) and the target ACKs the last one. Four is half the app's 8-chunk window, so the app refills one half of the queue while the other half is on air. Queue capacity and the RF in-flight window are separate limits.
+
+### Fast link
+
+SX1262 proxies only. The beacon tells the proxy whether a target supports the fast link. If it does, `SET_TX_POWER` carries a second byte that offers it, and the target's ACK says whether it agreed. For the rest of that session the proxy skips the 5 ms TCXO restart before each transmission, so it answers 3 ms after a frame instead of about 8 ms, and it sends `DATA` in bursts. Its TCXO now stays on outside sleep in every case, so it is ready to receive sooner even with older targets. With any other target, and on SX1276 boards, the link works as before. The bootloader's `docs/PROTOCOL_DFU_GFSK.md` has the full rules.
 
 ## Command chain and transfer control
 
 `SELECT_TARGET` validates the requested target against the live beacon table. On `START_DFU` the proxy generates a random nonzero 64-bit session ID and runs the gated chain:
 
 1. `START` — 15 s ACK window. The proxy initializes attempt 1 and re-arms only while `attempt < GDFU_MAX_RETRIES`; `GDFU_MAX_RETRIES = 5` therefore permits five total transmissions, including the initial one, 200 ms apart after failures. The target ACKs only after erasing flash. This does not accommodate the estimated 16.7 s erase for a maximum `0xC4000` image.
-2. `SET_TX_POWER` — forwards the configured TX power, 10 s window per attempt, up to five total transmissions. If it fails after the `START` ACK, the proxy sends a best-effort `ABORT` so the target does not keep its session (and the raised power) until the idle timeout.
+2. `SET_TX_POWER` — forwards the configured TX power, plus the fast-link offer when the target announced it, 10 s window per attempt, up to five total transmissions. If it fails after the `START` ACK, the proxy sends a best-effort `ABORT` so the target does not keep its session (and the raised power) until the idle timeout.
 3. `STREAMING` is reported to BLE only after the `SET_TX_POWER` ACK; before that, init and data writes are held back.
-4. `DATA` — one frame at a time, 100 ms per stage (`GDFU_DATA_RETRY_TIMEOUT_MS`), up to 40 total transmissions including the initial one (`GDFU_DATA_MAX_TX`, about 5 s); a failed frame re-arms from the queue head. A DATA round trip takes under 15 ms, so a lost frame or ACK costs about 130 ms instead of 2 s. The target still uses `GDFU_DATA_ACK_TIMEOUT_MS` (2 s) for its own receive window.
+4. `DATA` — one frame, or a burst of up to 4 on the fast link, then 100 ms for the ACK (`GDFU_DATA_RETRY_TIMEOUT_MS`). A missing ACK resends the last frame. Forty transmissions without progress (`GDFU_DATA_MAX_TX`, about 5 s) report error 13, and the next round starts again from the oldest unconfirmed chunk. A DATA round trip takes under 15 ms, so a lost frame or ACK costs about 130 ms instead of 2 s. The target still uses `GDFU_DATA_ACK_TIMEOUT_MS` (2 s) for its own receive window.
 5. `FINISH` — 2 s window per attempt, up to five total transmissions; success clears the transfer and returns to `IDLE`.
 
 `ABORT` is always accepted — mid-chain it cancels the running chain and any in-flight RF op immediately, which is the recovery path for a stalled `START`. `RESET_RADIO` reinitializes the SX1262. The session expires after 30 s without target traffic (error 4) and clears the transfer. Fifty consecutive RX restart failures trigger a full radio reinitialization to recover a wedged chip.

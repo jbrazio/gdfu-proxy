@@ -124,6 +124,9 @@
 #define RADIO_POLL_IRQ sx1276_poll_irq
 #define RADIO_READ_RECEIVED sx1276_read_received
 #define RADIO_CONFIG_TYPE SX1276Config
+// The SX1276 has no TCXO to keep running and a fixed TX delay: no fast link.
+#define RADIO_FAST_LINK 0
+#define RADIO_SEND_START_EX(buf, len, fast) sx1276_send_start(buf, len)
 #else
 #define RADIO_SET_CONFIG sx1262_set_config
 #define RADIO_INIT sx1262_init
@@ -134,6 +137,8 @@
 #define RADIO_POLL_IRQ sx1262_poll_irq
 #define RADIO_READ_RECEIVED sx1262_read_received
 #define RADIO_CONFIG_TYPE SX1262Config
+#define RADIO_FAST_LINK 1
+#define RADIO_SEND_START_EX sx1262_send_start_ex
 #endif
 
 namespace {
@@ -193,6 +198,18 @@ uint8_t rfOpMaxRetries = 1;
 uint8_t rfOpAttempt = 0;
 uint32_t rfOpStageDeadline = 0;
 uint32_t rfOpRetryDelayUntil = 0;
+uint32_t rfOpSeq = 0;    // header fields of the frame in rfOpFrame
+uint32_t rfOpOffset = 0;
+uint8_t rfOpFlags = 0;
+uint8_t rfAckCaps = 0;   // payload byte 0 of the ACK that ended the op
+// Fast link, agreed in SET_TX_POWER: TX without the TCXO restart, and DATA in
+// bursts of up to GDFU_WINDOW_FRAMES with one ACK each. Otherwise a burst is
+// one frame, as with every older bootloader.
+bool fastLink = false;
+size_t burstNext = 0;     // queue index of the next frame in this burst
+uint32_t burstSeq = 0;    // sequence of queue[0] in this burst
+uint32_t burstOffset = 0; // image offset of queue[0]
+uint32_t dataTx = 0;      // DATA transmissions since the confirmed offset last moved
 CmdState cmdState = CMD_NONE;
 // Error to republish once a best-effort RF ABORT completes (ERROR_NONE: report IDLE).
 uint8_t abortKeepError = 0;
@@ -661,6 +678,7 @@ void cancelRfOperation() {
     rfOpKind = RF_OP_NONE;
     rfOpRetryDelayUntil = 0;
     rfDataDonePending = false;
+    dataTx = 0;
     cmdState = CMD_NONE;
     abortKeepError = ERROR_NONE;
     rfDoneCmd = 0;
@@ -675,6 +693,7 @@ void clearTransfer() {
     confirmed_bytes = 0;
     session_total_bytes = 0;
     powerSynced = false;
+    fastLink = false;
     cancelRfOperation();
     gdfu_proxy_abort(&proxy_state);
 }
@@ -768,10 +787,11 @@ static bool rfOpArm() {
     memset(&tx, 0, sizeof(tx));
     tx.type = static_cast<gdfu_packet_type_t>(rfOpType);
     tx.profile = static_cast<gdfu_profile_id_t>(active_profile);
+    tx.flags = rfOpFlags;
     tx.target_id = proxy_state.selected_target;
     tx.session_id = proxy_state.session_id;
-    tx.sequence = proxy_state.next_sequence;
-    tx.offset = proxy_state.confirmed_offset;
+    tx.sequence = rfOpSeq;
+    tx.offset = rfOpOffset;
     tx.length = rfOpPayloadLen;
     if (rfOpPayloadLen > 0) {
         memcpy(tx.payload, rfOpPayload, rfOpPayloadLen);
@@ -782,7 +802,7 @@ static bool rfOpArm() {
     // The chip sends 71 as length, then 71 bytes of payload. Match this exactly.
     if (!gdfu_frame_encode(&tx, rfOpFrame, sizeof(rfOpFrame), &rfOpFrameLen))
         return false;
-    if (RADIO_SEND_START(rfOpFrame, rfOpFrameLen) != RADIO_STATUS_OK)
+    if (RADIO_SEND_START_EX(rfOpFrame, rfOpFrameLen, fastLink) != RADIO_STATUS_OK)
         return false;
     rfOpStage = RF_STAGE_TX;
     rfOpStageDeadline = millis() + rfOpTimeoutMs;
@@ -803,9 +823,51 @@ bool sendGdfuFrame(uint8_t type, const uint8_t *payload, uint16_t length, uint32
     } else {
         rfOpPayloadLen = 0;
     }
+    rfOpSeq = proxy_state.next_sequence;
+    rfOpOffset = proxy_state.confirmed_offset;
+    rfOpFlags = 0;
+    rfAckCaps = 0;
     rfOpTimeoutMs = timeout_ms;
     rfOpMaxRetries = max_retries;
     rfOpAttempt = 1;
+    if (!rfOpArm()) {
+        rfOpKind = RF_OP_NONE;
+        return false;
+    }
+    return true;
+}
+
+/** Loads queue[burstNext] as the next DATA frame of the burst. MORE tells the
+ *  target another frame follows, so it stays silent. The init packet (offset 0)
+ *  always goes alone. */
+static void loadBurstFrame() {
+    const size_t i = burstNext++;
+    portENTER_CRITICAL(&queueMux);
+    uint32_t offset = burstOffset;
+    for (size_t k = 0; k < i; ++k)
+        offset += queue[k].length;
+    const bool more =
+        fastLink && offset != 0 && i + 1 < queueCount && i + 1 < GDFU_WINDOW_FRAMES;
+    rfOpPayloadLen = static_cast<uint16_t>(queue[i].length);
+    memcpy(rfOpPayload, queue[i].data.data(), rfOpPayloadLen);
+    portEXIT_CRITICAL(&queueMux);
+    rfOpSeq = burstSeq + static_cast<uint32_t>(i);
+    rfOpOffset = offset;
+    rfOpFlags = more ? GDFU_FLAG_MORE : 0;
+}
+
+static bool startDataBurst() {
+    if (rfOpKind != RF_OP_NONE)
+        return false;
+    rfOpKind = RF_OP_DATA;
+    rfOpType = GDFU_PKT_DATA;
+    rfOpTimeoutMs = GDFU_DATA_RETRY_TIMEOUT_MS;
+    rfAckCaps = 0;
+    burstSeq = proxy_state.next_sequence;
+    burstOffset = proxy_state.confirmed_offset;
+    burstNext = 0;
+    loadBurstFrame();
+    dataTx++;
     if (!rfOpArm()) {
         rfOpKind = RF_OP_NONE;
         return false;
@@ -839,6 +901,21 @@ void rfOpFailAttempt() {
     // Missed ACK / failed TX: each attempt counts, retried or not.
     errorCount++;
     oledDirty = true;
+    if (rfOpKind == RF_OP_DATA) {
+        // Lost frame or ACK: resend the burst's last frame alone. The target
+        // ACKs it with its confirmed offset whether or not it already had it.
+        if (dataTx < GDFU_DATA_MAX_TX) {
+            dataTx++;
+            rfOpFlags = 0;
+            if (!rfOpArm())
+                rfOpFinish(false);
+            return;
+        }
+        dataTx = 0; // the next round starts a fresh budget, as before
+        gdfu_proxy_note_retx(&proxy_state);
+        rfOpFinish(false);
+        return;
+    }
     if (rfOpAttempt < rfOpMaxRetries) {
         rfOpAttempt++;
         if (rfOpType == GDFU_PKT_START) {
@@ -849,8 +926,6 @@ void rfOpFailAttempt() {
             rfOpStage = RF_STAGE_RETRY;
             return;
         }
-        // DATA retries rebuild from queue[0]: ACK progress may have shifted
-        // next_sequence/confirmed_offset. Same op continues.
         if (!rfOpArm()) {
             rfOpFinish(false);
         }
@@ -881,6 +956,12 @@ void serviceRfOps() {
             rfOpFailAttempt();
             return;
         }
+        if (poll == RADIO_STATUS_OK && (rfOpFlags & GDFU_FLAG_MORE) != 0) {
+            loadBurstFrame();
+            if (!rfOpArm())
+                rfOpFailAttempt();
+            return;
+        }
         if (poll != RADIO_STATUS_OK || !rfOpStartAckStage()) {
             rfOpFailAttempt();
         }
@@ -907,11 +988,14 @@ void serviceRfOps() {
                                    rx_frame.target_id, rx_frame.sequence);
                     if (rx_frame.target_id == proxy_state.selected_target &&
                         rx_frame.session_id == proxy_state.session_id &&
-                        rx_frame.sequence == proxy_state.next_sequence) {
+                        rx_frame.sequence == rfOpSeq) {
                         lastAckRssi = rssi < 0 ? rssi : -1;
                         if (rx_frame.type == GDFU_PKT_ACK) {
+                            // The ACK answers the burst's last frame; later bursts number on from it.
+                            proxy_state.next_sequence = rfOpSeq;
                             gdfu_proxy_on_ack(&proxy_state, rx_frame.session_id,
                                               rx_frame.sequence, rx_frame.offset, millis());
+                            rfAckCaps = rx_frame.length > 0 ? rx_frame.payload[0] : 0;
                             rfOpFinish(true);
                             return;
                         }
@@ -959,17 +1043,37 @@ void serviceRadioQueue() {
         serviceRfOps();
         if (rfDataDonePending) {
             rfDataDonePending = false;
-            // DATA completion: success pops the head; failure leaves it queued
-            // (the pre-refactor code also retried the head in 5-attempt rounds).
+            // DATA completion: drop every chunk the confirmed offset covers (it
+            // must land on a chunk boundary inside this burst); failure leaves
+            // them queued and a new round starts.
             if (rfDataDoneOk) {
                 portENTER_CRITICAL(&queueMux);
-                PendingFrame &frame = queue[0];
-                confirmed_bytes += frame.length;
-                for (size_t i = 1; i < queueCount; ++i)
-                    queue[i - 1] = queue[i];
-                --queueCount;
+                uint32_t end = burstOffset;
+                size_t done = 0;
+                while (done < burstNext && end + queue[done].length <= proxy_state.confirmed_offset)
+                    end += queue[done++].length;
+                const bool aligned = end == proxy_state.confirmed_offset;
+                if (aligned && done > 0) {
+                    for (size_t i = done; i < queueCount; ++i)
+                        queue[i - done] = queue[i];
+                    queueCount -= done;
+                }
+                const size_t count = queueCount;
                 portEXIT_CRITICAL(&queueMux);
-                publishStatus(queueCount == MAX_QUEUE_CHUNKS ? STATUS_BUSY : STATUS_STREAMING);
+                if (!aligned) {
+                    abortSessionOverRf(ERROR_RADIO);
+                    return;
+                }
+                if (done > 0) {
+                    dataTx = 0;
+                    confirmed_bytes += end - burstOffset;
+                    publishStatus(count == MAX_QUEUE_CHUNKS ? STATUS_BUSY : STATUS_STREAMING);
+                } else if (dataTx >= GDFU_DATA_MAX_TX) {
+                    dataTx = 0;
+                    gdfu_proxy_note_retx(&proxy_state);
+                    proxy_state.last_error = ERROR_RADIO;
+                    publishStatus(STATUS_ERROR);
+                }
             } else {
                 if (proxy_state.last_error == ERROR_NONE) {
                     proxy_state.last_error = ERROR_RADIO;
@@ -984,9 +1088,7 @@ void serviceRadioQueue() {
         return; // command chain owns the radio until its op completes
 
     if (queueCount > 0 && cmdState == CMD_NONE) {
-        PendingFrame &frame = queue[0];
-        if (sendGdfuFrame(GDFU_PKT_DATA, frame.data.data(), static_cast<uint16_t>(frame.length),
-                          GDFU_DATA_RETRY_TIMEOUT_MS, GDFU_DATA_MAX_TX)) {
+        if (startDataBurst()) {
             serviceRfOps();
             return; // completion handled above once rfDoneCmd fires
         }
@@ -1035,8 +1137,9 @@ void serviceRadioQueue() {
         DEBUG_SERIAL("[RX] beacon target=%08lX profile=%u rssi=%d\n", (unsigned long)bcn.target_id,
                      (unsigned)bcn.profile, (int)rssi);
         // Board ID: beacon payload byte 0; older bootloaders send none (0 = unknown).
-        gdfu_proxy_on_beacon(&proxy_state, bcn.target_id, bcn.profile, bcn.length ? bcn.payload[0] : 0u, rssi,
-                             millis());
+        // Capabilities: payload byte 1, from bootloaders with the fast link.
+        gdfu_proxy_on_beacon(&proxy_state, bcn.target_id, bcn.profile, bcn.length > 0 ? bcn.payload[0] : 0u,
+                             bcn.length > 1 ? bcn.payload[1] : 0u, rssi, millis());
         publishDiscovery();
     } else {
         static uint32_t lastDump = 0;
@@ -1939,7 +2042,12 @@ void loop() {
             if (ok) {
                 // START established the RF session. Synchronize the target's
                 // volatile TX power before accepting init/image data.
-                if (sendGdfuFrame(GDFU_PKT_SET_TX_POWER, &txPowerDbm, 1,
+                // Offer the fast link only to a target whose beacon announced
+                // it; older bootloaders NACK a 2-byte SET_TX_POWER.
+                const uint8_t power[2] = {txPowerDbm, GDFU_CAP_FAST_LINK};
+                const bool offer =
+                    RADIO_FAST_LINK && (gdfu_proxy_target_caps(&proxy_state) & GDFU_CAP_FAST_LINK) != 0;
+                if (sendGdfuFrame(GDFU_PKT_SET_TX_POWER, power, offer ? 2 : 1,
                                   GDFU_CONTROL_TIMEOUT_MS, GDFU_MAX_RETRIES)) {
                     cmdState = CMD_SETPOWER_WAIT;
                 } else {
@@ -1962,6 +2070,7 @@ void loop() {
             DEBUG_SERIAL("[CMD] SET_TX_POWER rf result=%d power=%u\n", ok, txPowerDbm);
             cmdState = CMD_NONE;
             if (ok) {
+                fastLink = RADIO_FAST_LINK && (rfAckCaps & GDFU_CAP_FAST_LINK) != 0;
                 powerSynced = true; // INIT/DATA writes may now be queued
                 publishStatus(STATUS_STREAMING);
             } else {

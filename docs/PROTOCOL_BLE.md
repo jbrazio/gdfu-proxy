@@ -65,7 +65,7 @@ One command chain runs at a time. A `COMMAND` write while a chain is active answ
 
 ### Backpressure
 
-The proxy queues at most 8 firmware chunks — 1,536 bytes at the 192-byte maximum chunk. While the queue is full, `STATUS` reports `BUSY`, additional `DATA_STREAM` writes are dropped, and the state returns to `STREAMING` once an RF ACK frees space. The RF side is stop-and-wait with one frame in flight; queue capacity and the RF window are separate limits.
+The proxy queues at most 8 firmware chunks — 1,536 bytes at the 192-byte maximum chunk. While the queue is full, `STATUS` reports `BUSY`, additional `DATA_STREAM` writes are dropped, and the state returns to `STREAMING` once an RF ACK frees space. The RF side has one frame in flight, or a burst of 4 when the target supports the fast link; queue capacity and the RF window are separate limits. Apps keep at most 8 chunks unconfirmed, as they do today, so the proxy can send one burst while the next one arrives.
 
 ## File management
 

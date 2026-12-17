@@ -21,6 +21,7 @@ typedef struct {
     uint32_t target_id;
     uint8_t profile;
     uint8_t board; /* beacon payload byte 0; 0 = unknown (old bootloader) */
+    uint8_t caps;  /* beacon payload byte 1, GDFU_CAP_*; 0 from older bootloaders */
     int8_t rssi;
     uint32_t last_seen_ms;
 } gdfu_proxy_beacon_t;
@@ -44,7 +45,9 @@ extern "C" {
 
 void gdfu_proxy_init(gdfu_proxy_state_t *state);
 void gdfu_proxy_on_beacon(gdfu_proxy_state_t *state, uint32_t target_id, uint8_t profile, uint8_t board,
-                          int8_t rssi, uint32_t now_ms);
+                          uint8_t caps, int8_t rssi, uint32_t now_ms);
+/* Capabilities of the selected target's last beacon; 0 if none is known. */
+uint8_t gdfu_proxy_target_caps(const gdfu_proxy_state_t *state);
 size_t gdfu_proxy_live_beacons(const gdfu_proxy_state_t *state, uint32_t now_ms);
 bool gdfu_proxy_select_target(gdfu_proxy_state_t *state, uint32_t target_id, uint32_t now_ms);
 bool gdfu_proxy_start_session(gdfu_proxy_state_t *state, uint64_t session_id, uint32_t now_ms);

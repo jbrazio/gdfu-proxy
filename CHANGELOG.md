@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. Format inspired
 
 ## [Unreleased]
 
+### Added
+
+- Fast link with bootloaders that announce it in their beacon. The proxy keeps the radio's TCXO running, replies 3 ms after a frame instead of about 8 ms, and sends data in bursts of 4 frames with one ACK. A 424 KB application streams in about 61 s instead of 100 s. SX1262 boards only. Older bootloaders get the old link.
+
 ### Changed
 
 - Firmware updates are faster on a lossy link. When a data frame or its ACK is lost, the proxy resends after 100 ms instead of 2 s, and tries up to 40 times (about 5 s) before reporting an error. Works with every released bootloader.

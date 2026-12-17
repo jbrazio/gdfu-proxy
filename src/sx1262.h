@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -39,6 +40,9 @@ int sx1262_sleep();
  * send_poll returns SX1262_OK on TX_DONE, SX1262_ERR_BUSY while the frame is
  * still on air, or an error. The caller owns the overall deadline. */
 int sx1262_send_start(const uint8_t *buf, size_t length);
+/* fast = true: no TCXO restart, only wait until GDFU_FAST_TURNAROUND_US after
+ * the last received frame. Only for a target that agreed to the fast link. */
+int sx1262_send_start_ex(const uint8_t *buf, size_t length, bool fast);
 int sx1262_send_poll(void);
 int sx1262_start_receive();
 int sx1262_poll_irq(uint16_t *irq);
