@@ -1,16 +1,68 @@
 {
-  "version": 1,
+  "version": 2,
   "frames": [
     {
       "name": "data-round-trip",
       "hex": "47444655010401000102030401020304050607080A0B0C0D101112130002AABB67F3218B",
-      "valid": true
+      "valid": true,
+      "frame": {
+        "type": 4,
+        "profile": 1,
+        "flags": 0,
+        "target_id": "01020304",
+        "session_id": "0102030405060708",
+        "sequence": "0A0B0C0D",
+        "offset": "10111213",
+        "payload": "AABB"
+      }
+    },
+    {
+      "name": "data-more-flag",
+      "hex": "47444655010401010102030401020304050607080A0B0C0D101112130002AABBC278B185",
+      "valid": true,
+      "frame": {
+        "type": 4,
+        "profile": 1,
+        "flags": 1,
+        "target_id": "01020304",
+        "session_id": "0102030405060708",
+        "sequence": "0A0B0C0D",
+        "offset": "10111213",
+        "payload": "AABB"
+      }
+    },
+    {
+      "name": "data-profile-915",
+      "hex": "47444655010403000102030401020304050607080A0B0C0D101112130002AABB72B96AE4",
+      "valid": true,
+      "frame": {
+        "type": 4,
+        "profile": 3,
+        "flags": 0,
+        "target_id": "01020304",
+        "session_id": "0102030405060708",
+        "sequence": "0A0B0C0D",
+        "offset": "10111213",
+        "payload": "AABB"
+      }
     },
     {
       "name": "data-crc-corrupt",
       "hex": "47444655010401000102030401020304050607080A0B0C0D101112130002AABB67F3218A",
       "valid": false,
       "error": "CRC"
+    },
+    {
+      "name": "data-unknown-flag",
+      "hex": "47444655010401020102030401020304050607080A0B0C0D101112130002AABBF79507D6",
+      "valid": false,
+      "error": "flags"
+    },
+    {
+      "name": "data-length-overrun",
+      "hex": "47444655010401000102030401020304050607080A0B0C0D101112130003AABB66314BBC",
+      "valid": false,
+      "error": "length"
     }
   ]
 }

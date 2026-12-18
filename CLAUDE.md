@@ -6,6 +6,13 @@ Always update `CHANGELOG.md` with the latest changes **before every commit** (in
 
 The changelog is for people flashing and running the proxy, not a git log: only record changes a user would notice (boards, BLE/radio behaviour, OLED, release downloads, fixes). Never add KTLO or CI entries (pipelines, build/release scripts, tooling, refactors, dependency bumps, repo housekeeping). Merge related changes into one entry rather than listing each tweak. If a commit has no user-facing change, don't add an entry.
 
+## Test vectors
+
+`tests/test-vectors.json` and `tests/vectors.py` are copies from gdfu-bootloader, which owns the canonical vectors ([vector rules](https://github.com/jbrazio/gdfu-bootloader/blob/dev/docs/PROTOCOL_DFU_GFSK.md#test-vectors)). gdfu mirrors the same frames in `lib/codec.test.ts`. Tests read wire bytes from this file; do not hard-code frames in tests.
+
+- Keep both files byte-identical to the gdfu-bootloader copies. Make vector changes in gdfu-bootloader first.
+- If you change `tests/test-vectors.json` here, open an issue in `jbrazio/gdfu-bootloader` and in `jbrazio/gdfu` that links the PR and asks for the copy to be updated. Do this in the same session as the PR.
+
 ## Git
 
 - Treat `master` as protected: never commit, push or merge to it directly.
