@@ -31,6 +31,10 @@ typedef struct {
     uint32_t selected_target;
     uint64_t session_id;
     uint32_t next_sequence;
+    /* One past the highest sequence transmitted in this session. A late reply
+     * echoes the sequence of a frame already sent, so a sequence from here on
+     * cannot be answered by one. */
+    uint32_t sent_sequence_end;
     uint32_t confirmed_offset;
     uint8_t retries;
     uint32_t last_peer_ms;
@@ -59,6 +63,11 @@ bool gdfu_proxy_session_expired(const gdfu_proxy_state_t *state, uint32_t now_ms
 void gdfu_proxy_abort(gdfu_proxy_state_t *state);
 bool gdfu_proxy_can_retry(const gdfu_proxy_state_t *state);
 void gdfu_proxy_note_retx(gdfu_proxy_state_t *state);
+/* Record a transmitted frame's sequence (wraparound-safe). */
+void gdfu_proxy_note_sent(gdfu_proxy_state_t *state, uint32_t sequence);
+/* Sequence for an ABORT. No frame of this session has used it, so a late
+ * DATA, START or SET_TX_POWER reply cannot pass for the ABORT's ACK. */
+uint32_t gdfu_proxy_abort_sequence(const gdfu_proxy_state_t *state);
 bool gdfu_proxy_tx_power_valid(uint8_t dbm);
 
 #ifdef __cplusplus

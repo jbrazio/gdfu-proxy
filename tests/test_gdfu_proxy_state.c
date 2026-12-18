@@ -203,6 +203,67 @@ static void test_two_proxies_independent_selection(void)
   CHECK(b.session_id == 0x2222u);
 }
 
+/* Issue #38: ABORT after cancelling DATA reused the DATA frame's sequence, so
+ * the late DATA ACK (which echoes it) was taken as the ABORT's ACK. */
+static void test_abort_sequence_never_aliases_sent_frames(void)
+{
+  gdfu_proxy_state_t s;
+  gdfu_proxy_init(&s);
+  gdfu_proxy_on_beacon(&s, 1u, 1, 0, 0, -50, 0u);
+  gdfu_proxy_select_target(&s, 1u, 0u);
+  gdfu_proxy_start_session(&s, 7u, 0u);
+
+  /* START in flight (sequence 0): an ABORT now must not take its ACK. */
+  gdfu_proxy_note_sent(&s, 0u);
+  CHECK(gdfu_proxy_abort_sequence(&s) == 1u);
+  CHECK(gdfu_proxy_on_ack(&s, 7u, 0u, 0u, 1u));
+  gdfu_proxy_note_sent(&s, 1u); /* SET_TX_POWER */
+  CHECK(gdfu_proxy_on_ack(&s, 7u, 1u, 0u, 2u));
+
+  /* Single DATA frame outstanding at the next sequence, no ACK yet. */
+  const uint32_t data_seq = s.next_sequence;
+  gdfu_proxy_note_sent(&s, data_seq);
+  CHECK(s.next_sequence == data_seq); /* unchanged until the ACK */
+  CHECK(gdfu_proxy_abort_sequence(&s) != data_seq);
+  CHECK(gdfu_proxy_abort_sequence(&s) == data_seq + 1u);
+
+  /* Windowed burst of four, then a resend of its last frame. */
+  for (uint32_t i = 0; i < 4u; ++i)
+    gdfu_proxy_note_sent(&s, data_seq + i);
+  gdfu_proxy_note_sent(&s, data_seq + 3u);
+  for (uint32_t i = 0; i < 4u; ++i)
+    CHECK(gdfu_proxy_abort_sequence(&s) != data_seq + i);
+  CHECK(gdfu_proxy_abort_sequence(&s) == data_seq + 4u);
+
+  /* A failed burst restarts from next_sequence: resending lower sequences
+   * must not pull the ABORT sequence back into the used range. */
+  gdfu_proxy_note_sent(&s, data_seq);
+  CHECK(gdfu_proxy_abort_sequence(&s) == data_seq + 4u);
+
+  /* Session reset starts the range again. */
+  gdfu_proxy_abort(&s);
+  CHECK(s.sent_sequence_end == 0u);
+}
+
+static void test_abort_sequence_wraps(void)
+{
+  gdfu_proxy_state_t s;
+  gdfu_proxy_init(&s);
+  s.phase = GDFU_PROXY_STREAMING;
+  s.next_sequence = 0xFFFFFFFEu;
+  s.sent_sequence_end = 0xFFFFFFFEu;
+  /* Burst across the wrap: 0xFFFFFFFE, 0xFFFFFFFF, 0, 1. */
+  gdfu_proxy_note_sent(&s, 0xFFFFFFFEu);
+  gdfu_proxy_note_sent(&s, 0xFFFFFFFFu);
+  CHECK(gdfu_proxy_abort_sequence(&s) == 0u);
+  gdfu_proxy_note_sent(&s, 0u);
+  gdfu_proxy_note_sent(&s, 1u);
+  CHECK(gdfu_proxy_abort_sequence(&s) == 2u);
+  /* An older frame resent after the wrap does not move the end back. */
+  gdfu_proxy_note_sent(&s, 0xFFFFFFFEu);
+  CHECK(gdfu_proxy_abort_sequence(&s) == 2u);
+}
+
 int main(void)
 {
   test_beacon_ttl_and_capacity();
@@ -214,6 +275,8 @@ int main(void)
   test_tx_power_range();
   test_session_expiry_and_abort();
   test_two_proxies_independent_selection();
+  test_abort_sequence_never_aliases_sent_frames();
+  test_abort_sequence_wraps();
 
   if (failures != 0)
   {

@@ -46,7 +46,7 @@ UUIDs share the `7e4c2a10-8b31-4f9d-a600-00000000xxxx` base, reserved by domain:
 | `04` | `RESET_RADIO` | none | Reinitializes the SX1262 and clears the transfer. |
 | `05` | `FINISH_DFU` | optional 1 byte flags | Sends GDFU `FINISH` over RF: postvalidation and activation on the target. Flags bit 0 lets the target activate a bootloader without the GFSK marker (a deliberate downgrade, for example to OTAFIX); the proxy forwards nonzero flags as the 1-byte `FINISH` payload. |
 
-One command chain runs at a time. A `COMMAND` write while a chain is active answers `BUSY` (the single command slot is occupied); `ABORT` is the exception and is always accepted. The `START` ACK waits 15 s because the target erases flash before acknowledging; `SET_TX_POWER` waits 10 s per attempt and `FINISH` 2 s per attempt, each up to five total transmissions.
+One command chain runs at a time. A `COMMAND` write while a chain is active answers `BUSY` (the single command slot is occupied); `ABORT` is the exception and is always accepted. The `START` ACK waits 15 s because the target erases flash before acknowledging; `SET_TX_POWER` waits 10 s per attempt and `FINISH` 2 s per attempt, each up to five total transmissions. An `ABORT` for an active session waits 0.8 s per attempt, up to five transmissions, so the proxy reports `IDLE` within about 4 s.
 
 ## Status
 

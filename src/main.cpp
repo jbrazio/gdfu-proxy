@@ -701,13 +701,21 @@ void clearTransfer() {
 bool sendGdfuFrame(uint8_t type, const uint8_t *payload, uint16_t length, uint32_t timeout_ms,
                    uint8_t max_retries);
 
+/** ABORT requested over BLE: retried, since the first frame can be lost while the
+ *  target is busy with a DATA frame or sending its ACK. The whole budget stays
+ *  under the app's 5 s wait for IDLE. A retry that reaches a target which already
+ *  ended its session gets a session NACK, which also ends the op. */
+static bool sendAppAbort() {
+    return sendGdfuFrame(GDFU_PKT_ABORT, nullptr, 0, GDFU_ABORT_ACK_TIMEOUT_MS, GDFU_MAX_RETRIES);
+}
+
 /** Best-effort RF ABORT, then clear the session. START may already be accepted and
  *  SET_TX_POWER applied while only its ACK was lost; without ABORT the target stays in its
  *  receiving session (NACKing a fresh START, at the raised power) until the idle timeout.
  *  `error` (ERROR_NONE for a plain abort) is published once the ABORT op completes. */
 static void abortSessionOverRf(uint8_t error) {
     cancelRfOperation(); // keeps proxy_state's target/session IDs for the ABORT frame
-    if (sendGdfuFrame(GDFU_PKT_ABORT, nullptr, 0, GDFU_CONTROL_TIMEOUT_MS, 1)) {
+    if (sendAppAbort()) {
         abortKeepError = error;
         cmdState = CMD_ABORT_WAIT;
         return;
@@ -804,6 +812,7 @@ static bool rfOpArm() {
         return false;
     if (RADIO_SEND_START_EX(rfOpFrame, rfOpFrameLen, fastLink) != RADIO_STATUS_OK)
         return false;
+    gdfu_proxy_note_sent(&proxy_state, rfOpSeq);
     rfOpStage = RF_STAGE_TX;
     rfOpStageDeadline = millis() + rfOpTimeoutMs;
     oledDirty = true;
@@ -823,7 +832,11 @@ bool sendGdfuFrame(uint8_t type, const uint8_t *payload, uint16_t length, uint32
     } else {
         rfOpPayloadLen = 0;
     }
-    rfOpSeq = proxy_state.next_sequence;
+    // The target echoes the sequence in its reply, and a cancelled DATA/START
+    // frame's reply can still arrive: ABORT takes a sequence no frame of this
+    // session used, so only the ABORT's own ACK or NACK can complete it.
+    rfOpSeq = type == GDFU_PKT_ABORT ? gdfu_proxy_abort_sequence(&proxy_state)
+                                     : proxy_state.next_sequence;
     rfOpOffset = proxy_state.confirmed_offset;
     rfOpFlags = 0;
     rfAckCaps = 0;
@@ -2192,8 +2205,7 @@ void loop() {
             // keeps its session until the 30 s idle timeout.
             if (proxy_state.phase != GDFU_PROXY_IDLE)
                 cancelRfOperation();
-            if (proxy_state.phase != GDFU_PROXY_IDLE &&
-                sendGdfuFrame(GDFU_PKT_ABORT, nullptr, 0, GDFU_CONTROL_TIMEOUT_MS, 1)) {
+            if (proxy_state.phase != GDFU_PROXY_IDLE && sendAppAbort()) {
                 cmdState = CMD_ABORT_WAIT;
             } else {
                 clearTransfer();
