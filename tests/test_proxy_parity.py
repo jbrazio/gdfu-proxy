@@ -1,11 +1,11 @@
 """Compiles the proxy copy of the GDFU frame codec and checks Python parity."""
 from pathlib import Path
-import json
 import subprocess
 import tempfile
 import unittest
 
-from protocol import FrameError, decode_frame, encode_frame
+from protocol import FLAG_MORE, FrameError, Profile, decode_frame, encode_frame
+from vectors import load_vectors
 
 
 class ProxyParityTests(unittest.TestCase):
@@ -22,22 +22,27 @@ class ProxyParityTests(unittest.TestCase):
                 ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", str(root / "src"), str(frame_c), str(cli_c), "-o", str(binary)],
                 check=True,
             )
-            vectors = json.loads((root / "tests" / "test-vectors.json").read_text(encoding="utf-8"))["frames"]
-            for vector in vectors:
-                raw_hex = vector["hex"].lower()
-                try:
-                    frame = decode_frame(bytes.fromhex(raw_hex))
-                    expected = encode_frame(frame).hex()
-                    valid = True
-                except FrameError:
-                    expected = "invalid"
-                    valid = False
-                self.assertEqual(vector.get("valid", True), valid, f"validity mismatch for {vector['name']}")
-                result = subprocess.run(
-                    [str(binary), "roundtrip", raw_hex],
-                    capture_output=True, text=True, check=True,
-                )
-                self.assertEqual(result.stdout.strip(), expected, f"vector mismatch for {vector['name']}")
+            for vector in load_vectors():
+                with self.subTest(vector=vector.name):
+                    if vector.frame is None:
+                        with self.assertRaisesRegex(FrameError, vector.error):
+                            decode_frame(vector.raw)
+                        expected = "invalid"
+                    else:
+                        self.assertEqual(decode_frame(vector.raw), vector.frame)
+                        self.assertEqual(encode_frame(vector.frame), vector.raw)
+                        expected = vector.raw.hex()
+                    result = subprocess.run(
+                        [str(binary), "roundtrip", vector.raw.hex()],
+                        capture_output=True, text=True, check=True,
+                    )
+                    self.assertEqual(result.stdout.strip(), expected)
+
+    def test_vectors_cover_fast_link_and_every_profile(self) -> None:
+        """Catches the shared file losing coverage of MORE or a radio profile."""
+        frames = [vector.frame for vector in load_vectors() if vector.frame is not None]
+        self.assertTrue(any(frame.flags & FLAG_MORE for frame in frames))
+        self.assertEqual({frame.profile for frame in frames}, set(Profile))
 
 
 if __name__ == "__main__":

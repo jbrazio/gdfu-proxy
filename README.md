@@ -137,6 +137,8 @@ c++ tests/test_standby_button.cpp -o /tmp/gdfu-standby-test && /tmp/gdfu-standby
 python3 -m unittest discover -s tests -p 'test_*.py'
 ```
 
+`tests/test-vectors.json` is a copy of the canonical GDFU codec vectors in [gdfu-bootloader](https://github.com/jbrazio/gdfu-bootloader/blob/dev/tests/test-vectors.json). Keep it identical. If it changes in this repository, open an issue in gdfu-bootloader and in [gdfu](https://github.com/jbrazio/gdfu) so they can update their copies.
+
 To test the complete update path, connect GDFU Application over BLE, confirm radio settings and target discovery, then transfer a compatible package to a target running GDFU Bootloader. Host tests do not validate BLE or radio behaviour on hardware.
 
 ## Versioning
