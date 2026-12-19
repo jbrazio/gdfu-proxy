@@ -42,7 +42,7 @@ class ProxyParityTests(unittest.TestCase):
         """Catches the shared file losing coverage of MORE or a radio profile."""
         frames = [vector.frame for vector in load_vectors() if vector.frame is not None]
         self.assertTrue(any(frame.flags & FLAG_MORE for frame in frames))
-        self.assertTrue({Profile.MHZ_433, Profile.MHZ_915} <= {frame.profile for frame in frames})
+        self.assertEqual({frame.profile for frame in frames}, set(Profile))
 
 
 if __name__ == "__main__":
