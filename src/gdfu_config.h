@@ -26,6 +26,9 @@
 #define GDFU_CONTROL_TIMEOUT_MS 10000u
 #define GDFU_FINISH_ACK_TIMEOUT_MS 2000u
 #define GDFU_MAX_RETRIES 5u
+// Proxy, per ABORT attempt. The target ACKs an ABORT at once, and
+// GDFU_MAX_RETRIES attempts take about 4 s, inside the app's 5 s wait for IDLE.
+#define GDFU_ABORT_ACK_TIMEOUT_MS 800u
 #define GDFU_MIN_TX_POWER_DBM 10u
 #define GDFU_MAX_TX_POWER_DBM 22u
 
