@@ -17,6 +17,8 @@ typedef struct {
     uint8_t tx_power_dbm;
 } gdfu_radio_settings_t;
 
+uint32_t gdfu_profile_bandwidth(uint8_t profile, uint32_t bw433, uint32_t bw868, uint32_t bw915);
+
 gdfu_radio_settings_t gdfu_radio_settings_normalize(uint8_t profile, uint8_t tx_power_dbm);
 
 #ifdef __cplusplus

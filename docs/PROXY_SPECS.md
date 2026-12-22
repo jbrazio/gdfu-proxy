@@ -1,4 +1,4 @@
-# Proxy specification (Heltec WiFi LoRa 32 V3 and TTGO LoRa32 V1.6)
+# Proxy specification
 
 Implementation boundary of the ESP32 BLE↔RF bridge. Byte layouts: [BLE protocol](PROTOCOL_BLE.md) and [GDFU RF protocol](https://github.com/jbrazio/gdfu-bootloader/blob/master/docs/PROTOCOL_DFU_GFSK.md). Lifecycle overview: [Architecture](https://github.com/jbrazio/gdfu-bootloader/blob/master/docs/ARCHITECTURE.md).
 
@@ -9,22 +9,21 @@ Implementation boundary of the ESP32 BLE↔RF bridge. Byte layouts: [BLE protoco
 - `heltec_v3_proxy`: board `heltec_wifi_lora_32_V3` (Heltec WiFi LoRa 32 V3: ESP32-S3 + SX1262), raw SX1262 backend.
 - `heltec_wsl_v3_proxy`: same board definition and pins as `heltec_v3_proxy` (Heltec Wireless Stick Lite V3: ESP32-S3 + SX1262, no OLED). The proxy probes the SSD1306 at boot and runs headless when it does not answer.
 - `lora32_v1_6_proxy`: board `ttgo-lora32-v1` (LILYGO TTGO LoRa32 V1.6: ESP32 + SX1276), raw SX1276 FSK backend. SX1276 RX bandwidth is the nearest supported 200 kHz on all profiles, not the SX1262 exact 187.2 kHz.
-- Matching `_debug` environments (`heltec_v3_proxy_debug`, `lora32_v1_6_proxy_debug`) add debug flags; CI builds the release environments.
-- Both use platform `espressif32@6.5.0` and Arduino framework. Both runtime-select profiles 433.175 MHz, 864.100 MHz and 915.000 MHz; selected hardware radio must support its profile's band.
-- Custom partition tables with a `spiffs`-labeled data partition: `partitions.csv` (Heltec, 8 MB flash: 0x4C0000 = 4.75 MiB at 0x340000) and `partitions_lora32.csv` (TTGO, 4 MB flash: 0x210000 ≈ 2.06 MiB at 0x1F0000); filesystem LittleFS.
-- `-O2 -Wall -Wextra`; serial monitor 115200 on UART0 (USB CDC stays disabled so `Serial` reaches the CP210x bridge).
+- `xiao_s3_wio_proxy`: board `seeed_xiao_esp32s3` with Wio-SX1262 radio.
+- Matching debug environments are `heltec_v3_proxy_debug`, `heltec_wsl_v3_proxy_debug`, `lora32_v1_6_proxy_debug` and `xiao_s3_wio_proxy_debug`. CI builds the four release environments.
+- All environments use platform `espressif32@6.5.0` and the Arduino framework. All support runtime selection of 433.175 MHz, 864.100 MHz and 915.000 MHz profiles. The radio hardware must support the selected band.
+- Custom partition tables have a `spiffs`-labeled LittleFS data partition. `partitions.csv` is for Heltec and XIAO boards with 8 MB flash; `partitions_lora32.csv` is for TTGO boards with 4 MB flash.
+- All builds use `-O2 -Wall -Wextra` and a 115200 baud serial monitor. On Heltec V3, USB CDC stays disabled so `Serial` reaches the CP210x bridge on UART0.
 
 ```sh
 pio run            # build
 pio run -t upload  # flash
 ```
 
-CI does not build the proxy firmware.
-
 ## Responsibilities
 
 - BLE GATT server advertising `GDFU 0xCDDEEFF`, also the OLED title (contract: [BLE protocol](PROTOCOL_BLE.md)).
-- Raw SX1262 bridge (RF contract: [GDFU RF protocol](https://github.com/jbrazio/gdfu-bootloader/blob/master/docs/PROTOCOL_DFU_GFSK.md)).
+- Raw SX1262 or SX1276 bridge, depending on the board (RF contract: [GDFU RF protocol](https://github.com/jbrazio/gdfu-bootloader/blob/master/docs/PROTOCOL_DFU_GFSK.md)).
 - Target discovery, bounded queueing of BLE data, RF forwarding with one ACK per frame or per burst, retries and deadlines, LittleFS package cache, OLED diagnostics.
 
 ## Radio driver

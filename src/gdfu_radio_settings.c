@@ -15,3 +15,11 @@ gdfu_radio_settings_t gdfu_radio_settings_normalize(uint8_t profile, uint8_t tx_
     };
     return settings;
 }
+
+uint32_t gdfu_profile_bandwidth(uint8_t profile, uint32_t bw433, uint32_t bw868, uint32_t bw915) {
+    switch (profile) {
+    case GDFU_PROFILE_ID_868: return bw868;
+    case GDFU_PROFILE_ID_915: return bw915;
+    default: return bw433;
+    }
+}

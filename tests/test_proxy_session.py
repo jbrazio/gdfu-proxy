@@ -23,6 +23,38 @@ class ProxySessionTests(unittest.TestCase):
             )
             subprocess.run([str(binary)], check=True)
 
+    def test_burst_bookkeeping_runs_on_host(self) -> None:
+        root = Path(__file__).parents[1]
+        with tempfile.TemporaryDirectory() as output:
+            binary = Path(output) / "burst-test"
+            subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", str(root / "src"),
+                            str(root / "tests/test_gdfu_burst.c"), str(root / "src/gdfu_burst.c"),
+                            str(root / "src/gdfu_radio_settings.c"), "-o", str(binary)], check=True)
+            subprocess.run([str(binary)], check=True)
+
+    def test_firmware_burst_callers_on_host(self) -> None:
+        root = Path(__file__).parents[1]
+        firmware = (root / "src/main.cpp").read_text()
+        names = ["static bool rfOpArm()", "static void loadBurstFrame()", "static bool startDataBurst()", "void rfOpFinish(bool ok)", "void rfOpFailAttempt()", "void serviceRadioQueue()"]
+        def extract(name):
+            start = firmware.index(name + " {")
+            brace = firmware.index("{", start)
+            depth = 1
+            end = brace + 1
+            while depth:
+                depth += (firmware[end] == "{") - (firmware[end] == "}")
+                end += 1
+            return firmware[start:end]
+        harness = (root / "tests/burst_caller_harness.cpp").read_text()
+        harness = harness.replace("// FIRMWARE_FUNCTIONS", "\n".join(extract(n) for n in names))
+        with tempfile.TemporaryDirectory() as output:
+            source = Path(output) / "harness.cpp"
+            source.write_text(harness)
+            binary = Path(output) / "harness"
+            subprocess.run(["c++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", str(root / "src"),
+                            str(source), str(root / "src/gdfu_burst.c"), str(root / "src/gdfu_frame.c"), str(root / "src/gdfu_proxy_state.c"), "-o", str(binary)], check=True)
+            subprocess.run([str(binary)], check=True)
+
     def test_oled_schedule_rules_run_on_host(self) -> None:
         """OLED scheduling must stay bounded during streaming."""
         root = Path(__file__).parents[1]
