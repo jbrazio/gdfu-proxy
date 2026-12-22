@@ -14,6 +14,8 @@ All notable changes to this project are documented in this file. Format inspired
 
 ### Fixed
 
+- The proxy no longer sends a stale DATA frame if a BLE disconnect clears the queue before a burst starts.
+
 - The 915 MHz profile now uses its own RX bandwidth for radio setup, BLE configuration and the OLED. DATA debug logs now count each frame transmission separately from control retries.
 
 - An `ABORT` from the app during streaming now reaches the target. The proxy used to drop it, so the target stayed in the old session and didn't show up in discovery for 30 s. A late ACK for a cancelled data frame can no longer pass for the target's answer to the `ABORT`, and a lost `ABORT` is resent up to five times within about 4 s.

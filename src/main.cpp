@@ -861,16 +861,17 @@ bool sendGdfuFrame(uint8_t type, const uint8_t *payload, uint16_t length, uint32
 /** Loads queue[burstNext] as the next DATA frame of the burst. MORE tells the
  *  target another frame follows, so it stays silent. The init packet (offset 0)
  *  always goes alone. */
-static void loadBurstFrame() {
+static bool loadBurstFrame() {
     portENTER_CRITICAL(&queueMux);
     const bool loaded = gdfu_burst_next(&burst, queue.data(), queueCount, fastLink, GDFU_WINDOW_FRAMES, &burstFrame);
     portEXIT_CRITICAL(&queueMux);
-    if (!loaded) return;
+    if (!loaded) return false;
     rfOpPayloadLen = static_cast<uint16_t>(burstFrame.length);
     memcpy(rfOpPayload, burstFrame.data, rfOpPayloadLen);
     rfOpSeq = burstFrame.sequence;
     rfOpOffset = burstFrame.offset;
     rfOpFlags = burstFrame.more ? GDFU_FLAG_MORE : 0;
+    return true;
 }
 
 static bool startDataBurst() {
@@ -881,7 +882,10 @@ static bool startDataBurst() {
     rfOpTimeoutMs = GDFU_DATA_RETRY_TIMEOUT_MS;
     rfAckCaps = 0;
     gdfu_burst_begin(&burst, proxy_state.next_sequence, proxy_state.confirmed_offset);
-    loadBurstFrame();
+    if (!loadBurstFrame()) {
+        rfOpKind = RF_OP_NONE;
+        return false;
+    }
     dataTx++;
     if (!rfOpArm()) {
         rfOpKind = RF_OP_NONE;

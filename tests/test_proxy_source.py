@@ -528,7 +528,7 @@ class ProxySourceTests(unittest.TestCase):
         clear = main[main.index("void clearTransfer()") :]
         self.assertIn("fastLink = false;", clear[: clear.index("\n}\n")])
         # Bursts: MORE only on the fast link, never on the init packet, at most GDFU_WINDOW_FRAMES.
-        load = main[main.index("static void loadBurstFrame()") :]
+        load = main[main.index("static bool loadBurstFrame()") :]
         load = load[: load.index("\n}\n")]
         self.assertIn("gdfu_burst_next(&burst, queue.data(), queueCount, fastLink, GDFU_WINDOW_FRAMES", load)
         config = (src / "gdfu_config.h").read_text(encoding="utf-8")
@@ -644,7 +644,7 @@ class ProxySourceTests(unittest.TestCase):
         arm = source[arm_start:start]
         send = arm[arm.index("RADIO_SEND_START_EX") :]
         self.assertIn("gdfu_proxy_note_sent(&proxy_state, rfOpSeq);", send)
-        body = source[start : source.index("static void loadBurstFrame()")]
+        body = source[start : source.index("static bool loadBurstFrame()")]
         self.assertIn("type == GDFU_PKT_ABORT ? gdfu_proxy_abort_sequence(&proxy_state)", body)
         # Replies are matched on the op's own sequence only.
         self.assertIn("rx_frame.sequence == rfOpSeq", source)

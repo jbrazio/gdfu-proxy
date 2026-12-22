@@ -20,7 +20,8 @@ static void log_message(const char *fmt, ...) {
 #define portEXIT_CRITICAL(x) ((void)(x))
 #define RADIO_STATUS_OK 0
 #define RADIO_STATUS_CRC 2
-#define RADIO_SEND_START_EX(...) 0
+static unsigned radio_send_count = 0;
+#define RADIO_SEND_START_EX(...) (++radio_send_count, 0)
 #define RADIO_START_RECEIVE() 0
 #define RADIO_POLL_IRQ(p) (*(p) = 0, 0)
 #define RADIO_READ_RECEIVED(...) 0
@@ -91,4 +92,36 @@ int main() {
     assert(rfOpKind == RF_OP_NONE && rfDataDonePending && !rfDataDoneOk && dataTx == 0);
     serviceRadioQueue();
     assert(!rfDataDonePending && proxy_state.last_error == ERROR_RADIO && published == STATUS_ERROR && queueCount == 2);
+
+    proxy_state.last_error = ERROR_NONE; published = 0;
+    confirmed_bytes = 0;
+    assert(startDataBurst());
+    loadBurstFrame(); assert(rfOpArm());
+    proxy_state.confirmed_offset = 105;
+    rfOpKind = RF_OP_NONE; rfDataDonePending = rfDataDoneOk = true;
+    serviceRadioQueue();
+    assert(!rfDataDonePending && queueCount == 0 && confirmed_bytes == 5);
+    assert(published == STATUS_STREAMING && proxy_state.last_error == ERROR_NONE);
+    assert(dataTx == 0 && abort_error == 0 && rfOpKind == RF_OP_NONE);
+
+    queueCount = 2; queue[0].length = 3; queue[1].length = 2;
+    memcpy(queue[0].data, "abc", 3); memcpy(queue[1].data, "de", 2);
+    proxy_state.confirmed_offset = 100; published = 0;
+    assert(startDataBurst());
+    loadBurstFrame(); assert(rfOpArm());
+    dataTx = GDFU_DATA_MAX_TX;
+    rfOpKind = RF_OP_NONE; rfDataDonePending = rfDataDoneOk = true;
+    serviceRadioQueue();
+    assert(!rfDataDonePending && queueCount == 2 && confirmed_bytes == 5);
+    assert(queue[0].length == 3 && !memcmp(queue[0].data, "abc", 3));
+    assert(queue[1].length == 2 && !memcmp(queue[1].data, "de", 2));
+    assert(published == STATUS_ERROR && proxy_state.last_error == ERROR_RADIO);
+    assert(dataTx == 0 && abort_error == 0 && rfOpKind == RF_OP_NONE);
+
+    queueCount = 0;
+    rfOpFlags = GDFU_FLAG_MORE;
+    const unsigned sends_before_empty = radio_send_count;
+    assert(!startDataBurst());
+    assert(rfOpKind == RF_OP_NONE && dataTx == 0);
+    assert(radio_send_count == sends_before_empty);
 }
