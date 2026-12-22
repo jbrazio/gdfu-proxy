@@ -35,7 +35,7 @@ class ProxySessionTests(unittest.TestCase):
     def test_firmware_burst_callers_on_host(self) -> None:
         root = Path(__file__).parents[1]
         firmware = (root / "src/main.cpp").read_text()
-        names = ["static bool rfOpArm()", "static void loadBurstFrame()", "static bool startDataBurst()", "void rfOpFinish(bool ok)", "void rfOpFailAttempt()", "void serviceRadioQueue()"]
+        names = ["static bool rfOpArm()", "static bool loadBurstFrame()", "static bool startDataBurst()", "void rfOpFinish(bool ok)", "void rfOpFailAttempt()", "void serviceRadioQueue()"]
         def extract(name):
             start = firmware.index(name + " {")
             brace = firmware.index("{", start)

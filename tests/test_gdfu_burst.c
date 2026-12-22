@@ -45,7 +45,7 @@ int main(void) {
     assert(gdfu_burst_ack(&b, q, &count, 108, &done) && done == 3 && count == 0);
     assert(b.offset == 108 && b.sequence == 15 && b.next == 0);
     gdfu_burst_begin(&b, 0, 0);
-    assert(gdfu_burst_next(&b, q, 1, true, 4, &f) && !f.more);
+    assert(gdfu_burst_next(&b, q, 2, true, 4, &f) && !f.more);
     budget = 1;
     assert(gdfu_burst_retry(&budget, &f, 4) && budget == 2);
     assert(gdfu_burst_retry(&budget, &f, 4) && budget == 3);
