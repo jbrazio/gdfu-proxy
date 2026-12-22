@@ -1,50 +1,92 @@
 # GDFU Proxy
 
-## GDFU ecosystem
+GDFU Proxy lets the GDFU app send firmware to a supported radio over a radio link. It runs on a separate ESP32 board. The app connects to this board through Bluetooth Low Energy, also called BLE.
 
-### About GDFU
-
-GDFU updates firmware on nRF52840 targets over a GFSK radio link. The application connects to a proxy over BLE. The proxy sends the firmware to the target bootloader, so the phone or computer stays near the proxy rather than the target.
-
-### Projects
-
-| Project | Role |
-| --- | --- |
-| [GDFU Application](https://github.com/jbrazio/gdfu) | Web and mobile client for discovering targets and managing firmware updates |
-| [GDFU Proxy](https://github.com/jbrazio/gdfu-proxy) | ESP32 firmware bridging BLE to the GFSK radio link |
-| [GDFU Bootloader](https://github.com/jbrazio/gdfu-bootloader) | nRF52840 bootloader receiving and installing target firmware, and the Companion Bootloader |
-
-### How it works
+The radio that receives the update is the **target**. It needs a GDFU target bootloader, a small program that starts before the radio firmware and installs updates. DFU means Device Firmware Update.
 
 ```text
-Application ── BLE ── Proxy ── GFSK radio ── Target bootloader
+GDFU app → Bluetooth → ESP32 proxy → Radio link → Target
 ```
 
-1. Install the GDFU bootloader on a supported target, and set up one of the two [proxy options](#proxy-options).
-2. Set the proxy and target to the same radio profile. Use hardware suited to that frequency and follow local radio regulations.
-3. Put the target into DFU mode, open the application, and connect to the proxy.
-4. Select the discovered target and a compatible firmware package, then start the update and monitor its progress.
+## Choose A or B
 
-### Proxy options
+- **A. Use a standalone proxy.** Follow this guide to install GDFU Proxy on a separate ESP32 radio board. This option can store firmware packages on the board.
+- **B. Use your personal radio.** Install the special [GDFU Companion Bootloader](https://github.com/jbrazio/gdfu-bootloader/blob/dev/README.md#companion-bootloader) on a compatible personal radio. Start it in companion DFU mode to use it as the proxy. A normal reset starts its installed firmware. It does not store packages, so the app sends each package from the phone or computer.
 
-The proxy can run on either of two kinds of device.
+The Heltec T114 is hardware-tested for option B. See the [Companion Bootloader board list](https://github.com/jbrazio/gdfu-bootloader/blob/dev/README.md#companion-bootloader) for build-tested boards and installation instructions. One companion image supports the 433, 868 and 915 MHz profiles, but the radio hardware and antenna must support the selected band.
 
-- **Standalone proxy.** A dedicated ESP32 board running the [GDFU Proxy](https://github.com/jbrazio/gdfu-proxy) firmware. It can store firmware packages on the board. See its [supported hardware](https://github.com/jbrazio/gdfu-proxy#supported-hardware).
-- **Companion Bootloader.** Your own nRF52840 companion radio running the [Companion Bootloader](https://github.com/jbrazio/gdfu-bootloader#companion-bootloader) from GDFU Bootloader. Hold the DFU button at reset to start it. A plain reset runs your companion firmware as before. The board stores no packages, so the application sends each one from the phone or computer.
+With either option, the target still needs its own GDFU target bootloader. Installing software only on the proxy does not prepare the target.
 
-Boards that run the Companion Bootloader:
+## Supported and tested firmware
 
-| Board | Radio | Image | Validation |
-| --- | --- | --- | --- |
-| Heltec T114 | SX1262 | `heltec_t114_companion-<version>` | Hardware-validated |
+GDFU supports firmware updates for [MeshCore LusoFW](https://github.com/Meshcore-Portugal/lusofw), [official MeshCore from meshcore.io](https://meshcore.io/), [ZephCore](https://github.com/liquidraver/ZephCore) and [Meshtastic](https://meshtastic.org/).
 
-For now the Heltec T114 is the only supported radio. One image covers the 433, 868 and 915 MHz profiles, but the board's antenna and RF front end decide which bands actually work.
+Choose a compatible package for the target's exact board and role. Testing these firmware families does not mean that every board or release has been tested. A successful software build does not confirm that radio updates work on a board.
 
-## About this module
+## Before you start
 
-GDFU Proxy is ESP32 firmware that bridges the application's BLE GATT connection to an SX1262 or SX1276 GFSK radio. It discovers target bootloaders and relays firmware-update sessions over the radio link.
+For a standalone proxy, you need an ESP32 board from the [hardware list](#supported-hardware), an antenna for its frequency band, a USB data cable and a computer. You also need the GDFU app for Android or iOS and a supported target radio.
 
-### Key features
+Back up existing firmware and configuration before you flash a board. Installing proxy firmware replaces the ESP32's existing application. Keep both radios powered during updates and follow local radio regulations.
+
+<a id="installation"></a>
+
+## Step 1. Install the standalone proxy
+
+1. Check the exact board model in the [hardware list](#supported-hardware).
+2. Open the [meshcore.pt firmware installer](https://www.meshcore.pt/en/tools/flasher) and select your board.
+3. If the installer offers **GDFU Proxy**, select it and follow the prompts to install the firmware. Connect the correct antenna before you use the radio, then reset the board to start GDFU Proxy.
+
+The installer currently offers GDFU Proxy for Heltec V3 and the board listed there as LilyGo LoRa32 V2.1 1.6. Hardware validation and availability in the installer are separate. If your board has no GDFU Proxy option, use the manual method below.
+
+### Manual installation
+
+1. Check the exact board model in the [hardware list](#supported-hardware).
+2. Download its firmware from [GDFU Proxy releases](https://github.com/jbrazio/gdfu-proxy/releases). Do not use an image for a different board.
+3. For an initial installation, choose `<board>-<version>-merged.bin`. It contains the ESP32 bootloader, partition table and proxy application.
+4. Connect the board to the computer with a USB data cable. Use the board's USB download mode if the flashing tool cannot connect.
+5. Install the image at address `0x0` with `esptool.py`. Use the chip type and command for your board in [Build and flash](#build-and-flash). Replace `<version>` with the downloaded version and select the correct serial port if needed.
+6. Connect the correct antenna before you use the radio. Reset the board to start GDFU Proxy.
+
+The smaller `<board>-<version>.bin` file contains only the proxy application. Use it at `0x10000` only if the matching bootloader and partition table are already installed. Do not write it at `0x0`.
+
+To build from source instead, follow [Build and flash](#build-and-flash).
+
+## Step 2. Prepare the target
+
+1. Check the [target hardware list](https://github.com/jbrazio/gdfu-bootloader/blob/dev/README.md#supported-hardware) and back up the target's configuration.
+2. Connect the target to the computer by USB and open the [meshcore.pt bootloader flasher](https://www.meshcore.pt/en/tools/bootloader).
+3. Select the exact board and its GDFU target bootloader. Target packages use the `repeater` name. Do not choose the Companion Bootloader for the target.
+4. Choose the frequency band for the hardware and local regulations. Note it for the app's radio profile setting.
+5. Follow the flasher prompts. If a matching image or installation method is not available, use the [bootloader installation instructions](https://github.com/jbrazio/gdfu-bootloader/blob/dev/README.md#installation). A blank nRF52840 target needs SWD installation.
+6. If installation erased the target's firmware, install compatible firmware before normal use. The [meshcore.pt firmware flasher](https://www.meshcore.pt/en/tools/flasher) is separate from the bootloader flasher.
+
+You normally do this once. Read the [bootloader update warnings](https://github.com/jbrazio/gdfu-bootloader/blob/dev/README.md#updating-an-installed-bootloader) before changing an installed bootloader.
+
+<a id="setup"></a>
+
+## Step 3. Connect the app
+
+1. Power the proxy and enable Bluetooth on the phone or computer that runs GDFU.
+2. Open GDFU and allow the requested Bluetooth permissions.
+3. Scan for proxies in the app and select yours. The name starts with `GDFU 0x`. Boards with an OLED show the same name on the screen.
+4. Connect from within GDFU, then select the radio profile that matches the target bootloader.
+
+> **Android with an ESP32 proxy:** If Android shows a Bluetooth pairing request while connecting in GDFU, cancel the pairing request. Then continue in GDFU. Accepting the request can leave GDFU connected without radio-profile controls or discovered targets.
+
+Keep the app within Bluetooth range of the proxy. The proxy communicates with the target over the radio link. The normal MeshCore or Meshtastic channel does not set the GDFU profile.
+
+## Step 4. Discover and update a target
+
+1. Put the target into radio DFU mode using its board's bootloader instructions. USB DFU mode is different.
+2. In GDFU, select **Discover targets**, then select the correct target. Check its board model.
+3. Choose a compatible firmware package from the app's library or import a Nordic DFU ZIP package. Keep its `manifest.json`, `.dat` and `.bin` files together in the ZIP.
+4. Check the board and role, read any warnings, and start the update.
+5. Keep the app connected and both radios powered. Wait for the result, then check that the target starts the expected firmware.
+
+If discovery fails, check power, antennas, DFU mode and the matching radio profiles. Start with the proxy close to the target. GDFU uses its own GFSK link, not mesh routing. Other mesh nodes do not forward the update.
+
+## Proxy functions
 
 - BLE advertising as `GDFU 0x` and the last 7 hex digits of the BLE address, e.g. `GDFU 0xAFEBEEF` for `F0:0D:CA:FE:BE:EF`. The OLED title shows the same name. The service has target discovery and DFU control, data, and status characteristics.
 - Configurable radio profile and TX power, persisted across restarts.
@@ -52,18 +94,20 @@ GDFU Proxy is ESP32 firmware that bridges the application's BLE GATT connection 
 - OLED display showing link state, transfer progress, and the last error.
 - Deep-sleep standby by holding the user button (GPIO0) for 3 seconds.
 
-### Supported hardware
+<a id="supported-hardware"></a>
+
+## Supported hardware
 
 | Board | Radio | PlatformIO environment | Validation |
 | --- | --- | --- | --- |
 | Heltec WiFi LoRa 32 V3 | SX1262 | `heltec_v3_proxy`, default | Hardware-validated |
-| Heltec Wireless Stick Lite V3 | SX1262 | `heltec_wsl_v3_proxy` | Hardware validation not recorded |
-| TTGO LoRa32 V1.6 | SX1276 | `lora32_v1_6_proxy` | Hardware validation not recorded |
-| Seeed XIAO ESP32S3 & Wio-SX1262 Kit with 3D case | SX1262 | `xiao_s3_wio_proxy` | Hardware validation not recorded |
+| Heltec Wireless Stick Lite V3 | SX1262 | `heltec_wsl_v3_proxy` | Hardware-validated |
+| TTGO LoRa32 V1.6 | SX1276 | `lora32_v1_6_proxy` | Hardware-validated |
+| Seeed XIAO ESP32S3 & Wio-SX1262 Kit with 3D case | SX1262 | `xiao_s3_wio_proxy` | Hardware-validated |
 
 The XIAO kit has no display. Hold the Wio-SX1262 user button for three seconds to enter standby. If you wire an SSD1306 OLED to D4 and D5, for example through the XIAO Expansion Board, the firmware drives it.
 
-#### Radio profiles
+### Radio profiles
 
 | Profile ID | Frequency | Default |
 | --- | --- | --- |
@@ -73,12 +117,14 @@ The XIAO kit has no display. Hold the Wio-SX1262 user button for three seconds t
 
 All profiles use GFSK at 80 kbps, 28 kHz deviation, 187.2 kHz RX bandwidth, and a 32-bit preamble. Select the proxy profile from GDFU Application; the target bootloader must be built for the same profile. Use a board and antenna suitable for the selected frequency and observe local radio regulations.
 
-### Documentation
+## Technical reference
 
 - [BLE protocol](docs/PROTOCOL_BLE.md).
 - [GDFU RF protocol](https://github.com/jbrazio/gdfu-bootloader/blob/dev/docs/PROTOCOL_DFU_GFSK.md).
 
-#### BLE interface
+<a id="ble-interface"></a>
+
+### BLE interface
 
 The proxy advertises the service UUID `7e4c2a10-8b31-4f9d-a600-000000000000`. Characteristics share the prefix `7e4c2a10-8b31-4f9d-a600-`; their final 12 hexadecimal digits identify these groups:
 
@@ -90,9 +136,11 @@ The proxy advertises the service UUID `7e4c2a10-8b31-4f9d-a600-000000000000`. Ch
 | DFU transport | `000000000030` to `000000000032` | Commands, firmware data, and session status |
 | File management | `000000000040` to `000000000043` | File commands, upload data, status, and storage capacity |
 
-See [GATT callbacks and payload handling](src/main.cpp), [file-management rules](src/gdfu_file.h), [session state](src/gdfu_proxy_state.h), and [radio settings](src/gdfu_radio_settings.h). See the application's [BLE client and parsers](https://github.com/jbrazio/gdfu/blob/dev/lib/bluetooth.ts) for the corresponding client code.
+See [GATT callbacks and payload handling](src/main.cpp), [file-management rules](src/gdfu_file.h), [session state](src/gdfu_proxy_state.h), and [radio settings](src/gdfu_radio_settings.h). See the application's [BLE client and parsers](https://github.com/jbrazio/gdfu/blob/master/lib/bluetooth.ts) for the corresponding client code.
 
 For the radio side, see the [frame definitions](src/gdfu_frame.h), [radio configuration](src/gdfu_config.h), and the target bootloader's [protocol implementation](https://github.com/jbrazio/gdfu-bootloader/tree/dev/src/radio).
+
+## Development
 
 ### Build and flash
 
@@ -140,23 +188,6 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 `tests/test-vectors.json` is a copy of the canonical GDFU codec vectors in [gdfu-bootloader](https://github.com/jbrazio/gdfu-bootloader/blob/dev/tests/test-vectors.json). Keep it identical. If it changes in this repository, open an issue in gdfu-bootloader and in [gdfu](https://github.com/jbrazio/gdfu) so they can update their copies.
 
 To test the complete update path, connect GDFU Application over BLE, confirm radio settings and target discovery, then transfer a compatible package to a target running GDFU Bootloader. Host tests do not validate BLE or radio behaviour on hardware.
-
-## Versioning
-
-Set `PROXY_RELEASE_VERSION` by hand in the `[env]` section of `platformio.ini`. Use `YYYY.M.K` for stable releases and `YYYY.M.K-rcN` for release candidates. No script or hook changes it.
-
-Release candidate builds append the short commit hash, for example `2026.11.1-rc1-a1b2c3d`. Stable builds use the version as is. A dirty working tree adds `-dirty`. Staged, unstaged and untracked files count as dirty; ignored build output does not.
-
-Publishing rules:
-
-- A push to `dev` with an `-rcN` version publishes a pre-release tagged `v<version>-<hash>`, once per `rcN`. To publish another candidate, bump `rc1` to `rc2`. CI keeps every pre-release.
-- A push to `master` with a stable version publishes a release tagged `v<version>`, once per version. Earlier RC tags do not block it.
-- Other pushes and pull requests only build and test.
-- A manual run (**Run workflow**) publishes even an already published version. It replaces the release with the same tag, so on `master` it can overwrite a production release.
-
-To release, publish an RC on `dev`, test it, then remove the `-rcN` suffix and merge to `master`.
-
-Changes go in the `[Unreleased]` section of [CHANGELOG.md](CHANGELOG.md).
 
 ## Licensing
 
