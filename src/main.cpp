@@ -17,6 +17,7 @@
 #include <string>
 
 #include "gdfu_ble_name.h"
+#include "gdfu_burst.h"
 #include "gdfu_config.h"
 #include "gdfu_file.h"
 #include "gdfu_frame.h"
@@ -153,10 +154,7 @@ constexpr size_t MAX_QUEUE_CHUNKS = 8;
 constexpr size_t MAX_RF_FRAME = GDFU_MAX_FRAME_SIZE;
 constexpr uint32_t STANDBY_HOLD_MS = 3000;
 
-struct PendingFrame {
-    std::array<uint8_t, MAX_BLE_CHUNK> data{};
-    size_t length = 0;
-};
+using PendingFrame = gdfu_burst_chunk_t;
 
 BLEServer *pServer = nullptr;
 BLECharacteristic *pCharStatus = nullptr;
@@ -206,9 +204,9 @@ uint8_t rfAckCaps = 0;   // payload byte 0 of the ACK that ended the op
 // bursts of up to GDFU_WINDOW_FRAMES with one ACK each. Otherwise a burst is
 // one frame, as with every older bootloader.
 bool fastLink = false;
-size_t burstNext = 0;     // queue index of the next frame in this burst
-uint32_t burstSeq = 0;    // sequence of queue[0] in this burst
-uint32_t burstOffset = 0; // image offset of queue[0]
+// Counts successful DATA frame sends, including resends, within each burst.
+gdfu_burst_t burst{};
+gdfu_burst_frame_t burstFrame{};
 uint32_t dataTx = 0;      // DATA transmissions since the confirmed offset last moved
 CmdState cmdState = CMD_NONE;
 // Error to republish once a best-effort RF ABORT completes (ERROR_NONE: report IDLE).
@@ -252,6 +250,10 @@ uint32_t profileFrequencyHz(uint8_t profile) {
     case GDFU_PROFILE_ID_915: return 915000000u;
     default: return 433175000u;
     }
+}
+
+uint32_t profileRxBandwidthHz(uint8_t profile) {
+    return gdfu_profile_bandwidth(profile, GDFU_RX_BANDWIDTH_433_HZ, GDFU_RX_BANDWIDTH_868_HZ, GDFU_RX_BANDWIDTH_915_HZ);
 }
 
 void oledCommand(uint8_t command) {
@@ -456,7 +458,7 @@ void updateOled(bool force = false) {
 
     // Radio profile (page 4 left blank as a spacer under the state row).
     const uint32_t frequency = profileFrequencyHz(active_profile);
-    const uint32_t bandwidth = active_profile == GDFU_PROFILE_ID_868 ? GDFU_RX_BANDWIDTH_868_HZ : GDFU_RX_BANDWIDTH_433_HZ;
+    const uint32_t bandwidth = profileRxBandwidthHz(active_profile);
     snprintf(line, sizeof(line), "%u.%03uMHZ %uKHZ", frequency / 1000000u,
              (frequency / 1000u) % 1000u, bandwidth / 1000u);
     fbText(0, 4, line);
@@ -663,7 +665,7 @@ void publishConfig() {
     cfg[5] = txPowerDbm;
     writeU32(&cfg[6], GDFU_BITRATE_BPS);
     writeU32(&cfg[10], GDFU_DEVIATION_HZ);
-    writeU32(&cfg[14], active_profile == GDFU_PROFILE_ID_868 ? GDFU_RX_BANDWIDTH_868_HZ : GDFU_RX_BANDWIDTH_433_HZ);
+    writeU32(&cfg[14], profileRxBandwidthHz(active_profile));
     pCharConfig->setValue(cfg, sizeof(cfg));
 }
 
@@ -764,7 +766,7 @@ int reinitRadio(uint8_t profile) {
     const RADIO_CONFIG_TYPE config = {
         {PIN_NSS, PIN_NRST, PIN_BUSY, PIN_DIO1, PIN_SCK, PIN_MOSI, PIN_MISO},
         frequency,
-        profile == GDFU_PROFILE_ID_868 ? GDFU_RX_BANDWIDTH_868_HZ : GDFU_RX_BANDWIDTH_433_HZ,
+        profileRxBandwidthHz(profile),
         static_cast<int8_t>(txPowerDbm)};
     RADIO_SET_CONFIG(config);
     const int state = RADIO_INIT();
@@ -816,7 +818,13 @@ static bool rfOpArm() {
     rfOpStage = RF_STAGE_TX;
     rfOpStageDeadline = millis() + rfOpTimeoutMs;
     oledDirty = true;
-    DEBUG_SERIAL("[TX] len=%u attempt=%u\n", (unsigned)rfOpFrameLen, rfOpAttempt);
+    if (rfOpKind == RF_OP_DATA) {
+        const uint32_t txCount = gdfu_burst_note_tx(&burst);
+        (void)txCount;
+        DEBUG_SERIAL("[TX] len=%u data_burst_tx=%u\n", (unsigned)rfOpFrameLen, (unsigned)txCount);
+    } else {
+        DEBUG_SERIAL("[TX] len=%u control_attempt=%u\n", (unsigned)rfOpFrameLen, rfOpAttempt);
+    }
     return true;
 }
 
@@ -854,19 +862,15 @@ bool sendGdfuFrame(uint8_t type, const uint8_t *payload, uint16_t length, uint32
  *  target another frame follows, so it stays silent. The init packet (offset 0)
  *  always goes alone. */
 static void loadBurstFrame() {
-    const size_t i = burstNext++;
     portENTER_CRITICAL(&queueMux);
-    uint32_t offset = burstOffset;
-    for (size_t k = 0; k < i; ++k)
-        offset += queue[k].length;
-    const bool more =
-        fastLink && offset != 0 && i + 1 < queueCount && i + 1 < GDFU_WINDOW_FRAMES;
-    rfOpPayloadLen = static_cast<uint16_t>(queue[i].length);
-    memcpy(rfOpPayload, queue[i].data.data(), rfOpPayloadLen);
+    const bool loaded = gdfu_burst_next(&burst, queue.data(), queueCount, fastLink, GDFU_WINDOW_FRAMES, &burstFrame);
     portEXIT_CRITICAL(&queueMux);
-    rfOpSeq = burstSeq + static_cast<uint32_t>(i);
-    rfOpOffset = offset;
-    rfOpFlags = more ? GDFU_FLAG_MORE : 0;
+    if (!loaded) return;
+    rfOpPayloadLen = static_cast<uint16_t>(burstFrame.length);
+    memcpy(rfOpPayload, burstFrame.data, rfOpPayloadLen);
+    rfOpSeq = burstFrame.sequence;
+    rfOpOffset = burstFrame.offset;
+    rfOpFlags = burstFrame.more ? GDFU_FLAG_MORE : 0;
 }
 
 static bool startDataBurst() {
@@ -876,9 +880,7 @@ static bool startDataBurst() {
     rfOpType = GDFU_PKT_DATA;
     rfOpTimeoutMs = GDFU_DATA_RETRY_TIMEOUT_MS;
     rfAckCaps = 0;
-    burstSeq = proxy_state.next_sequence;
-    burstOffset = proxy_state.confirmed_offset;
-    burstNext = 0;
+    gdfu_burst_begin(&burst, proxy_state.next_sequence, proxy_state.confirmed_offset);
     loadBurstFrame();
     dataTx++;
     if (!rfOpArm()) {
@@ -917,8 +919,7 @@ void rfOpFailAttempt() {
     if (rfOpKind == RF_OP_DATA) {
         // Lost frame or ACK: resend the burst's last frame alone. The target
         // ACKs it with its confirmed offset whether or not it already had it.
-        if (dataTx < GDFU_DATA_MAX_TX) {
-            dataTx++;
+        if (gdfu_burst_retry(&dataTx, &burstFrame, GDFU_DATA_MAX_TX)) {
             rfOpFlags = 0;
             if (!rfOpArm())
                 rfOpFinish(false);
@@ -1061,17 +1062,11 @@ void serviceRadioQueue() {
             // them queued and a new round starts.
             if (rfDataDoneOk) {
                 portENTER_CRITICAL(&queueMux);
-                uint32_t end = burstOffset;
+                const uint32_t previousOffset = burst.offset;
+                size_t count = queueCount;
                 size_t done = 0;
-                while (done < burstNext && end + queue[done].length <= proxy_state.confirmed_offset)
-                    end += queue[done++].length;
-                const bool aligned = end == proxy_state.confirmed_offset;
-                if (aligned && done > 0) {
-                    for (size_t i = done; i < queueCount; ++i)
-                        queue[i - done] = queue[i];
-                    queueCount -= done;
-                }
-                const size_t count = queueCount;
+                const bool aligned = gdfu_burst_ack(&burst, queue.data(), &count, proxy_state.confirmed_offset, &done);
+                queueCount = count;
                 portEXIT_CRITICAL(&queueMux);
                 if (!aligned) {
                     abortSessionOverRf(ERROR_RADIO);
@@ -1079,7 +1074,7 @@ void serviceRadioQueue() {
                 }
                 if (done > 0) {
                     dataTx = 0;
-                    confirmed_bytes += end - burstOffset;
+                    confirmed_bytes += proxy_state.confirmed_offset - previousOffset;
                     publishStatus(count == MAX_QUEUE_CHUNKS ? STATUS_BUSY : STATUS_STREAMING);
                 } else if (dataTx >= GDFU_DATA_MAX_TX) {
                     dataTx = 0;
@@ -1712,7 +1707,7 @@ class DataCallbacks : public BLECharacteristicCallbacks {
         if (accept) {
             PendingFrame &frame = queue[queueCount];
             frame.length = value.length();
-            memcpy(frame.data.data(), value.data(), frame.length);
+            memcpy(frame.data, value.data(), frame.length);
             count = ++queueCount;
             accepted_bytes += frame.length;
         }

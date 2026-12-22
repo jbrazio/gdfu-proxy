@@ -365,8 +365,8 @@ class ProxySourceTests(unittest.TestCase):
             "RADIO_START_RECEIVE()",
             "RADIO_READ_RECEIVED(rx_buf, sizeof(rx_buf)",
             "startDataBurst()",
-            "end + queue[done].length <= proxy_state.confirmed_offset",
-            "confirmed_bytes += end - burstOffset",
+            "gdfu_burst_ack(&burst, queue.data()",
+            "confirmed_bytes += proxy_state.confirmed_offset - previousOffset",
         ):
             self.assertIn(token, source)
 
@@ -508,7 +508,7 @@ class ProxySourceTests(unittest.TestCase):
         burst = main[main.index("static bool startDataBurst()") :]
         burst = burst[: burst.index("\n}\n")]
         self.assertIn("rfOpTimeoutMs = GDFU_DATA_RETRY_TIMEOUT_MS;", burst)
-        self.assertIn("if (dataTx < GDFU_DATA_MAX_TX)", main)
+        self.assertIn("gdfu_burst_retry(&dataTx, &burstFrame, GDFU_DATA_MAX_TX)", main)
         self.assertNotIn("GDFU_DATA_ACK_TIMEOUT_MS, GDFU_MAX_RETRIES", main)
 
     def test_fast_link_keeps_old_timing_unless_agreed(self) -> None:
@@ -530,7 +530,7 @@ class ProxySourceTests(unittest.TestCase):
         # Bursts: MORE only on the fast link, never on the init packet, at most GDFU_WINDOW_FRAMES.
         load = main[main.index("static void loadBurstFrame()") :]
         load = load[: load.index("\n}\n")]
-        self.assertIn("fastLink && offset != 0 && i + 1 < queueCount && i + 1 < GDFU_WINDOW_FRAMES", load)
+        self.assertIn("gdfu_burst_next(&burst, queue.data(), queueCount, fastLink, GDFU_WINDOW_FRAMES", load)
         config = (src / "gdfu_config.h").read_text(encoding="utf-8")
         self.assertIn("#define GDFU_WINDOW_FRAMES 4u", config)
 

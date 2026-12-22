@@ -1,0 +1,94 @@
+#include "gdfu_burst.h"
+#include "gdfu_frame.h"
+#include "gdfu_proxy_state.h"
+#include <array>
+#include <cassert>
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+static std::vector<std::string> logs;
+static void log_message(const char *fmt, ...) {
+    char text[256]; va_list args; va_start(args, fmt);
+    vsnprintf(text, sizeof(text), fmt, args); va_end(args); logs.emplace_back(text);
+}
+#define DEBUG_SERIAL(...) log_message(__VA_ARGS__)
+#define DEBUG_PRINTLN(...) ((void)0)
+#define portENTER_CRITICAL(x) ((void)(x))
+#define portEXIT_CRITICAL(x) ((void)(x))
+#define RADIO_STATUS_OK 0
+#define RADIO_STATUS_CRC 2
+#define RADIO_SEND_START_EX(...) 0
+#define RADIO_START_RECEIVE() 0
+#define RADIO_POLL_IRQ(p) (*(p) = 0, 0)
+#define RADIO_READ_RECEIVED(...) 0
+static constexpr size_t MAX_QUEUE_CHUNKS = 8, MAX_RF_FRAME = GDFU_MAX_FRAME_SIZE;
+static constexpr uint8_t ERROR_NONE = 0, ERROR_RADIO = 13, STATUS_ERROR = 4, STATUS_BUSY = 2, STATUS_STREAMING = 3;
+enum RfOpKind { RF_OP_NONE, RF_OP_DATA, RF_OP_CONTROL };
+enum RfOpStage { RF_STAGE_TX, RF_STAGE_ACK, RF_STAGE_RETRY };
+enum CmdState { CMD_NONE };
+static RfOpKind rfOpKind = RF_OP_NONE;
+static RfOpStage rfOpStage = RF_STAGE_TX;
+static CmdState cmdState = CMD_NONE;
+static uint8_t rfOpFrame[GDFU_MAX_FRAME_SIZE], rfOpPayload[GDFU_MAX_PAYLOAD];
+static size_t rfOpFrameLen = 0;
+static uint8_t rfOpType = 0, rfOpMaxRetries = 1, rfOpAttempt = 0, rfOpFlags = 0, rfAckCaps = 0;
+static uint16_t rfOpPayloadLen = 0;
+static uint32_t rfOpTimeoutMs = 0, rfOpStageDeadline = 0, rfOpRetryDelayUntil = 0, rfOpSeq = 0, rfOpOffset = 0;
+static bool rxActive = false, oledDirty = false, fastLink = true, radioReady = true;
+static bool rfDataDonePending = false, rfDataDoneOk = false, rfDoneOk = false;
+static uint8_t rfDoneCmd = 0, active_profile = GDFU_PROFILE_ID_433;
+static uint32_t dataTx = 0, errorCount = 0, rxFailStreak = 0, confirmed_bytes = 0;
+static gdfu_proxy_state_t proxy_state{};
+static gdfu_burst_t burst{};
+static gdfu_burst_frame_t burstFrame{};
+static std::array<gdfu_burst_chunk_t, MAX_QUEUE_CHUNKS> queue{};
+static volatile size_t queueCount = 0;
+static int queueMux = 0, abort_error = 0, published = 0;
+static uint32_t millis() { return 100; }
+static void publishStatus(int status) { published = status; }
+static void abortSessionOverRf(int error) { abort_error = error; }
+static void clearTransfer() {}
+static void serviceRfOps() {}
+static void reinitRadio(uint8_t) {}
+static void publishDiscovery() {}
+static bool decodeAirFrame(const uint8_t *, size_t, gdfu_frame_t *) { return false; }
+
+// FIRMWARE_FUNCTIONS
+
+int main() {
+    proxy_state.phase = GDFU_PROXY_STREAMING;
+    proxy_state.confirmed_offset = 100;
+    proxy_state.next_sequence = 7;
+    queueCount = 2; queue[0].length = 3; queue[1].length = 2;
+    memcpy(queue[0].data, "abc", 3); memcpy(queue[1].data, "de", 2);
+    rfOpKind = RF_OP_CONTROL; rfOpType = GDFU_PKT_START; rfOpAttempt = 3;
+    assert(rfOpArm());
+    assert(logs.back().find("control_attempt=3") != std::string::npos);
+    rfOpKind = RF_OP_NONE;
+    assert(startDataBurst());
+    assert(logs.back().find("data_burst_tx=1") != std::string::npos);
+    assert((rfOpFlags & GDFU_FLAG_MORE) != 0);
+    loadBurstFrame(); assert(rfOpArm());
+    assert(logs.back().find("data_burst_tx=2") != std::string::npos);
+    assert(rfOpSeq == 8 && rfOpOffset == 103 && !memcmp(rfOpPayload, "de", 2));
+    rfOpFailAttempt();
+    assert(logs.back().find("data_burst_tx=3") != std::string::npos);
+    assert(rfOpSeq == 8 && rfOpOffset == 103 && !memcmp(rfOpPayload, "de", 2));
+    assert(rfOpFlags == 0 && dataTx == 2);
+    rfOpKind = RF_OP_NONE;
+    assert(startDataBurst());
+    assert(logs.back().find("data_burst_tx=1") != std::string::npos);
+    proxy_state.confirmed_offset = 102;
+    rfOpKind = RF_OP_NONE; rfDataDonePending = true; rfDataDoneOk = true;
+    serviceRadioQueue();
+    assert(abort_error == ERROR_RADIO && queueCount == 2);
+    abort_error = 0; proxy_state.confirmed_offset = 100;
+    rfOpKind = RF_OP_DATA; dataTx = GDFU_DATA_MAX_TX;
+    rfOpFailAttempt();
+    assert(rfOpKind == RF_OP_NONE && rfDataDonePending && !rfDataDoneOk && dataTx == 0);
+    serviceRadioQueue();
+    assert(!rfDataDonePending && proxy_state.last_error == ERROR_RADIO && published == STATUS_ERROR && queueCount == 2);
+}
