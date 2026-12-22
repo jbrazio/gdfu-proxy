@@ -14,7 +14,7 @@ All notable changes to this project are documented in this file. Format inspired
 
 ### Fixed
 
-- An `ABORT` from the app during streaming now reaches the target. The proxy used to drop it, so the target stayed in the old session and didn't show up in discovery for 30 s.
+- An `ABORT` from the app during streaming now reaches the target. The proxy used to drop it, so the target stayed in the old session and didn't show up in discovery for 30 s. A late ACK for a cancelled data frame can no longer pass for the target's answer to the `ABORT`, and a lost `ABORT` is resent up to five times within about 4 s.
 
 ## [2026.12.3] - 2026-12-13
 

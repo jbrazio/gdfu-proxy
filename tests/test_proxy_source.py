@@ -291,7 +291,7 @@ class ProxySourceTests(unittest.TestCase):
         self.assertIn("abortSessionOverRf(", flow[failure:body_end])
         helper = source[source.index("static void abortSessionOverRf") :]
         helper = helper[: helper.index("\n}\n")]
-        self.assertIn("sendGdfuFrame(GDFU_PKT_ABORT", helper)
+        self.assertIn("sendAppAbort()", helper)
         self.assertIn("clearTransfer();", helper)
 
     def test_radio_config_writes_rejected_during_session_and_data_held_until_power_synced(self) -> None:
@@ -632,8 +632,42 @@ class ProxySourceTests(unittest.TestCase):
         branch = loop[loop.index("} else if (cmd == 3) { // ABORT") :]
         branch = branch[: branch.index("} else if (cmd == 4)")]
         cancel = branch.index("cancelRfOperation();")
-        abort = branch.index("sendGdfuFrame(GDFU_PKT_ABORT")
+        abort = branch.index("sendAppAbort()")
         self.assertLess(cancel, abort)
+
+    def test_abort_never_reuses_a_sent_sequence(self) -> None:
+        """Issue #38: ABORT after cancelling DATA reused the DATA frame's sequence,
+        so the late DATA ACK (same sequence) completed the ABORT as acknowledged."""
+        source = (Path(__file__).parents[1] / "src" / "main.cpp").read_text(encoding="utf-8")
+        arm_start = source.index("static bool rfOpArm()")
+        start = source.index("bool sendGdfuFrame(uint8_t type", arm_start)
+        arm = source[arm_start:start]
+        send = arm[arm.index("RADIO_SEND_START_EX") :]
+        self.assertIn("gdfu_proxy_note_sent(&proxy_state, rfOpSeq);", send)
+        body = source[start : source.index("static void loadBurstFrame()")]
+        self.assertIn("type == GDFU_PKT_ABORT ? gdfu_proxy_abort_sequence(&proxy_state)", body)
+        # Replies are matched on the op's own sequence only.
+        self.assertIn("rx_frame.sequence == rfOpSeq", source)
+
+    def test_app_abort_is_retried_within_the_app_wait(self) -> None:
+        """A single ABORT is lost when it collides with the target's DATA ACK."""
+        root = Path(__file__).parents[1]
+        source = (root / "src" / "main.cpp").read_text(encoding="utf-8")
+        config = (root / "src" / "gdfu_config.h").read_text(encoding="utf-8")
+        helper = source[source.index("static bool sendAppAbort()") :]
+        helper = helper[: helper.index("}")]
+        self.assertIn("GDFU_ABORT_ACK_TIMEOUT_MS, GDFU_MAX_RETRIES", helper)
+        loop = source[source.index("void loop()") :]
+        branch = loop[loop.index("} else if (cmd == 3) { // ABORT") :]
+        branch = branch[: branch.index("} else if (cmd == 4)")]
+        self.assertIn("sendAppAbort()", branch)
+        over_rf = source[source.index("static void abortSessionOverRf") :]
+        over_rf = over_rf[: over_rf.index("\n}")]
+        self.assertIn("sendAppAbort()", over_rf)
+        import re
+        timeout = int(re.search(r"#define GDFU_ABORT_ACK_TIMEOUT_MS (\d+)u", config).group(1))
+        retries = int(re.search(r"#define GDFU_MAX_RETRIES (\d+)u", config).group(1))
+        self.assertLess(timeout * retries, 5000, "app waits 5 s for IDLE after ABORT")
 
     def test_command_payload_is_bounded_before_copy(self) -> None:
         """Large-MTU BLE writes must not overflow pendingPayload or rfOpPayload."""

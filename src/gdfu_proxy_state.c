@@ -88,6 +88,7 @@ bool gdfu_proxy_start_session(gdfu_proxy_state_t *state, uint64_t session_id, ui
     }
     state->session_id = session_id;
     state->next_sequence = 0u;
+    state->sent_sequence_end = 0u;
     state->confirmed_offset = 0u;
     state->retries = 0u;
     state->last_peer_ms = now_ms;
@@ -129,6 +130,7 @@ void gdfu_proxy_abort(gdfu_proxy_state_t *state) {
     state->selected_target = 0u;
     state->session_id = 0u;
     state->next_sequence = 0u;
+    state->sent_sequence_end = 0u;
     state->confirmed_offset = 0u;
     state->retries = 0u;
     state->last_error = 0u;
@@ -139,5 +141,19 @@ bool gdfu_proxy_can_retry(const gdfu_proxy_state_t *state) {
 }
 
 void gdfu_proxy_note_retx(gdfu_proxy_state_t *state) { state->retries++; }
+
+/* Serial-number comparison: true when a is after b, across uint32 wraparound. */
+static bool seq_after(uint32_t a, uint32_t b) { return (int32_t)(a - b) > 0; }
+
+void gdfu_proxy_note_sent(gdfu_proxy_state_t *state, uint32_t sequence) {
+    const uint32_t end = sequence + 1u;
+    if (seq_after(end, state->sent_sequence_end))
+        state->sent_sequence_end = end;
+}
+
+uint32_t gdfu_proxy_abort_sequence(const gdfu_proxy_state_t *state) {
+    return seq_after(state->next_sequence, state->sent_sequence_end) ? state->next_sequence
+                                                                     : state->sent_sequence_end;
+}
 
 bool gdfu_proxy_tx_power_valid(uint8_t dbm) { return dbm >= GDFU_MIN_TX_POWER_DBM && dbm <= GDFU_MAX_TX_POWER_DBM; }
