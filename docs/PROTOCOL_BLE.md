@@ -45,6 +45,7 @@ UUIDs share the `7e4c2a10-8b31-4f9d-a600-00000000xxxx` base, reserved by domain:
 | `03` | `ABORT` | none | Cancels the active session or command chain and returns the proxy to `IDLE`. Accepted even while another chain is running. |
 | `04` | `RESET_RADIO` | none | Reinitializes the SX1262 and clears the transfer. |
 | `05` | `FINISH_DFU` | optional 1 byte flags | Sends GDFU `FINISH` over RF: postvalidation and activation on the target. Flags bit 0 lets the target activate a bootloader without the GFSK marker (a deliberate downgrade, for example to OTAFIX); the proxy forwards nonzero flags as the 1-byte `FINISH` payload. |
+| `06` | `REBOOT_TO_APP` | none | Companion Bootloader only: leaves the bootloader and starts the companion's installed application. It does not touch the selected RF target. Accepted only when no command is pending or running and no session is active; otherwise `BUSY`, and further `COMMAND`, `RADIO_CONFIG` and `TX_POWER` writes answer `BUSY` until the reset. The bootloader waits about 100 ms for the write response, disconnects, sleeps the radio and resets, at most 1 s after the write. With no valid application the board comes back in the Companion Bootloader. The ESP32 proxy ignores this opcode. |
 
 One command chain runs at a time. A `COMMAND` write while a chain is active answers `BUSY` (the single command slot is occupied); `ABORT` is the exception and is always accepted. The `START` ACK waits 15 s because the target erases flash before acknowledging; `SET_TX_POWER` waits 10 s per attempt and `FINISH` 2 s per attempt, each up to five total transmissions. An `ABORT` for an active session waits 0.8 s per attempt, up to five transmissions, so the proxy reports `IDLE` within about 4 s.
 
@@ -108,6 +109,8 @@ Validation runs in the file worker with fixed-size buffers: no extraction, no in
 ## Disconnect behavior
 
 A BLE disconnect clears the transfer state (queue, byte counters, RF session), aborts any file upload or download, and restarts advertising. A stale target session is cleared by the next fresh `START` chain.
+
+After `REBOOT_TO_APP` the Companion Bootloader closes the link itself. A client should wait for that disconnect rather than disconnecting first: a write response only confirms delivery, so a bootloader that does not know the opcode, or that answered `BUSY`, keeps the link up and stays in the bootloader.
 
 ## Security
 
