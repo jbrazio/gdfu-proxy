@@ -2128,16 +2128,9 @@ void loop() {
     // BLE without a proxy reset.
     if (cmd == 3 && cmdState != CMD_NONE) {
         pendingCmd = 0;
-        const bool targetMayHoldSession =
-            cmdState == CMD_START_WAIT || cmdState == CMD_SETPOWER_WAIT;
-        cmdState = CMD_NONE;
-        rfDoneCmd = 0;
-        if (targetMayHoldSession) {
-            abortSessionOverRf(ERROR_NONE); // START/SET_TX_POWER may have reached the target
-        } else {
-            clearTransfer();
-            publishStatus(STATUS_IDLE);
-        }
+        // Whatever the chain waits for, the target may still hold the session.
+        // This includes a running ABORT: a repeated one restarts its retries.
+        abortSessionOverRf(ERROR_NONE);
         DEBUG_PRINTLN("[CMD] abort during active chain; chain cancelled");
         cmd = 0;
     }
