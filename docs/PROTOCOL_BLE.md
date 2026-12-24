@@ -25,9 +25,7 @@ UUIDs share the `7e4c2a10-8b31-4f9d-a600-00000000xxxx` base, reserved by domain:
 |---|---|---|
 | `VERSION_CAPS` firmware bytes | Always 1.0.0 | Release version, year modulo 256 |
 | `RADIO_CONFIG`, `TX_POWER` | Saved, and restored at boot | Not saved. Each start uses profile 1 and 10 dBm |
-| Read value after a `RADIO_CONFIG` error, or `TX_POWER` error 13 | The bytes the client wrote | The active setting |
 | `START_DFU` payload above 192 bytes | `ERROR` with `last_error` 5 | The attribute holds 193 bytes including the opcode, so the BLE stack can refuse the write before the proxy sees it |
-| `START` without an answer | The 30 s session timeout ends it during the second transmission, error 4 | Five transmissions, about 76 s, then error 13 |
 | `FINISH_DFU` flags | Forwarded since `2026.12.1` | Forwarded since `2026.12.4-rc4`. Earlier releases ignore them |
 | `REBOOT_TO_APP` | Ignored | Since `2026.12.4-rc3` |
 | File management | Yes | The characteristics do not exist |
@@ -41,8 +39,8 @@ To find the proxy version, read `RELEASE_VERSION`. Do not use `VERSION_CAPS` for
 |---|---|---|---|
 | `...0001` | `VERSION_CAPS` | Read | `[proto_ver:1][proxy_fw_ver:3][profiles_mask:2][max_ble_chunk:2]`. Both proxies report protocol 1, mask `0x0007` (profiles 1 to 3) and max chunk 192. `proxy_fw_ver` does not identify the release: the ESP32 proxy always sends 1.0.0, and the Companion Bootloader sends its release version with the year modulo 256, so 2026.12.4 reads as 234.12.4. Use `RELEASE_VERSION`. |
 | `...0002` | `RELEASE_VERSION` | Read | UTF-8 release string: `YYYY.M.K` for releases, `YYYY.M.K-rcN-<short-git-hash>` for release candidates, suffixed `-dirty` when built from a dirty tree. |
-| `...0010` | `RADIO_CONFIG` | Read, Write | `[profile:1][freq_hz:4][tx_power_dbm:1][bitrate_bps:4][dev_hz:4][rx_bw_hz:4]` (18 bytes). Writes honor the profile byte only; it must be `1`, `2` or `3`, and the radio reinitializes on the new profile. Other bytes are ignored. The ESP32 proxy saves the profile. The Companion Bootloader does not, and starts on profile 1. An invalid profile gives error 2 and a failed radio start gives error 13. After either error, the ESP32 proxy's read value is not restored. While a command is pending or running or a session is active, the proxy rejects the write with status `BUSY` and restores the read value. |
-| `...0011` | `TX_POWER` | Read, Write | One signed dBm byte, 10–22 inclusive. An out-of-range write, or one that is not 1 byte long, is rejected (status error 2) and the read value is restored. A valid write reinitializes the radio. The ESP32 proxy saves the value. The Companion Bootloader does not, and starts at 10 dBm. If the radio does not start, the proxy returns to the old power and reports error 13, but the ESP32 proxy's read value is not restored. While a command is pending or running or a session is active the write is rejected with status `BUSY` and the read value is restored. |
+| `...0010` | `RADIO_CONFIG` | Read, Write | `[profile:1][freq_hz:4][tx_power_dbm:1][bitrate_bps:4][dev_hz:4][rx_bw_hz:4]` (18 bytes). Writes honor the profile byte only; it must be `1`, `2` or `3`, and the radio reinitializes on the new profile. Other bytes are ignored. The ESP32 proxy saves the profile. The Companion Bootloader does not, and starts on profile 1. An invalid profile gives error 2 and a failed radio start gives error 13. After either error, the proxy restores the read value to the active setting. While a command is pending or running or a session is active, the proxy rejects the write with status `BUSY` and restores the read value. |
+| `...0011` | `TX_POWER` | Read, Write | One signed dBm byte, 10–22 inclusive. An out-of-range write, or one that is not 1 byte long, is rejected (status error 2) and the read value is restored. A valid write reinitializes the radio. The ESP32 proxy saves the value. The Companion Bootloader does not, and starts at 10 dBm. If the radio does not start, the proxy returns to the old power, restores the read value and reports error 13. While a command is pending or running or a session is active the write is rejected with status `BUSY` and the read value is restored. |
 | `...0020` | `TARGET_DISCOVERY` | Read, Notify | `[count:1] + count × [target_id:4][profile:1][rssi:1 signed][ttl_s:2] + count × [board_id:1]`, up to 16 entries. An entry lives for 15 s after its last beacon. The trailing board IDs come from the beacon payload. 0 means unknown, and the bootloader's `docs/PROTOCOL_DFU_GFSK.md` lists the rest. Older proxies omit the trailer, so readers use it only when the value holds all `count` bytes. Republished every second so per-entry TTLs stay current without a new beacon. |
 | `...0030` | `COMMAND` | Write | `[cmd:1][payload…]` — DFU transport commands below. |
 | `...0031` | `DATA_STREAM` | Write, Write Without Response | Raw firmware chunks up to 192 bytes: the init packet first, then the image bytes. Backpressure is signaled through `STATUS`. |
@@ -67,13 +65,13 @@ One command chain runs at a time. A `COMMAND` write while a chain is active answ
 
 | RF frame | ACK window per attempt | Maximum transmissions |
 |---|---|---|
-| `START` | 15 s, because the target erases flash before it acknowledges | 5, 200 ms apart. The ESP32 proxy gets to 2 before the session timeout |
+| `START` | 15 s, because the target erases flash before it acknowledges | 5, 200 ms apart, about 76 s in total, then error 13 |
 | `SET_TX_POWER` | 10 s | 5, but the session timeout stops it at 3 |
 | `DATA` | 100 ms | 40 without progress, about 5 s, then error 13. The proxy keeps the chunks and starts again |
 | `FINISH` | 2 s | 5 |
 | `ABORT` from the client | 0.8 s | 5, so the proxy reports `IDLE` within about 4 s |
 
-A `NACK` ends a control command at once, with no more attempts, and its code goes in `last_error`. A session with no `ACK` from the target for 30 s ends with error 4. The Companion Bootloader restarts this timeout at each `START` retry. The ESP32 proxy does not.
+A `NACK` ends a control command at once, with no more attempts, and its code goes in `last_error`. A session with no `ACK` from the target for 30 s ends with error 4. Each `START` retry restarts this timeout.
 
 The proxy forgets the selected target after an `ABORT`, a successful `FINISH_DFU`, a `RESET_RADIO`, a failed `START` or `SET_TX_POWER`, a session timeout or a disconnect. Send `SELECT_TARGET` again before the next `START_DFU`.
 
@@ -142,7 +140,7 @@ Validation runs in the file worker with fixed-size buffers: no extraction, no in
 
 A BLE disconnect restarts advertising. On the ESP32 proxy it also aborts any file upload or download.
 
-With no session active, the proxy clears the transfer state (queue, byte counters, selected target) at once. With a session active, it first sends an RF `ABORT` so the target does not wait for its own timeout. This `ABORT` waits 10 s per attempt, and the 30 s session timeout limits the total. Until it ends, a client that reconnects gets `BUSY` for every command except `ABORT`, which replaces it with the shorter client `ABORT`. If the target misses every `ABORT`, its session ends on its own 30 s timeout.
+The proxy drops a command that is still pending. With no session active, it clears the transfer state (queue, byte counters, selected target) at once. With a session active, it first sends an RF `ABORT` so the target does not wait for its own timeout. This `ABORT` waits 10 s per attempt, and the 30 s session timeout limits the total. Until it ends, a client that reconnects gets `BUSY` for every command except `ABORT`, which replaces it with the shorter client `ABORT`. If the target misses every `ABORT`, its session ends on its own 30 s timeout.
 
 After `REBOOT_TO_APP` the Companion Bootloader closes the link itself. A client should wait for that disconnect rather than disconnecting first: a write response only confirms delivery, so a bootloader that does not know the opcode, or that answered `BUSY`, keeps the link up and stays in the bootloader.
 

@@ -14,6 +14,12 @@ All notable changes to this project are documented in this file. Format inspired
 
 ### Fixed
 
+- The proxy now sends `START` all five times to a target that doesn't answer, over about 76 s. It used to stop with a session error during the second one.
+
+- After a failed `RADIO_CONFIG` or `TX_POWER` write, reading the setting returns the value in use instead of the rejected one.
+
+- A command still waiting when the BLE client disconnects no longer runs afterwards.
+
 - The proxy no longer sends a stale DATA frame if a BLE disconnect clears the queue before a burst starts.
 
 - The 915 MHz profile now uses its own RX bandwidth for radio setup, BLE configuration and the OLED. DATA debug logs now count each frame transmission separately from control retries.
