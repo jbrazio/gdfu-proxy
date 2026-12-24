@@ -635,6 +635,17 @@ class ProxySourceTests(unittest.TestCase):
         abort = branch.index("sendAppAbort()")
         self.assertLess(cancel, abort)
 
+    def test_abort_during_any_command_goes_over_rf(self) -> None:
+        """Issue #51: a second ABORT cancelled the first one's RF retries and
+        reported IDLE while the target still held its session."""
+        source = (Path(__file__).parents[1] / "src" / "main.cpp").read_text(encoding="utf-8")
+        branch = source[source.index("if (cmd == 3 && cmdState != CMD_NONE) {") :]
+        branch = branch[: branch.index("\n    }")]
+        self.assertIn("abortSessionOverRf(ERROR_NONE);", branch)
+        self.assertNotIn("if (", branch[len("if (") :])
+        self.assertNotIn("clearTransfer()", branch)
+        self.assertNotIn("STATUS_IDLE", branch)
+
     def test_abort_never_reuses_a_sent_sequence(self) -> None:
         """Issue #38: ABORT after cancelling DATA reused the DATA frame's sequence,
         so the late DATA ACK (same sequence) completed the ABORT as acknowledged."""
