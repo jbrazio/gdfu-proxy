@@ -48,7 +48,8 @@ static gdfu_burst_frame_t burstFrame{};
 static std::array<gdfu_burst_chunk_t, MAX_QUEUE_CHUNKS> queue{};
 static volatile size_t queueCount = 0;
 static int queueMux = 0, abort_error = 0, published = 0;
-static uint32_t millis() { return 100; }
+static uint32_t now_ms = 100;
+static uint32_t millis() { return now_ms; }
 static void publishStatus(int status) { published = status; }
 static void abortSessionOverRf(int error) { abort_error = error; }
 static void clearTransfer() {}
@@ -124,4 +125,24 @@ int main() {
     assert(!startDataBurst());
     assert(rfOpKind == RF_OP_NONE && dataTx == 0);
     assert(radio_send_count == sends_before_empty);
+
+    // Issue #56: a target that never answers START gets all five transmissions.
+    gdfu_proxy_init(&proxy_state);
+    gdfu_proxy_on_beacon(&proxy_state, 1, GDFU_PROFILE_ID_433, 0, 0, -50, now_ms);
+    assert(gdfu_proxy_select_target(&proxy_state, 1, now_ms));
+    assert(gdfu_proxy_start_session(&proxy_state, 7, now_ms));
+    rfOpKind = RF_OP_CONTROL; rfOpType = GDFU_PKT_START; rfOpFlags = 0;
+    rfOpAttempt = 1; rfOpMaxRetries = GDFU_MAX_RETRIES; rfDoneCmd = 0;
+    unsigned transmissions = 0;
+    while (rfOpKind != RF_OP_NONE) {
+        assert(rfOpArm());
+        ++transmissions;
+        now_ms += 15050; // time on air plus the 15 s ACK window
+        assert(!gdfu_proxy_session_expired(&proxy_state, now_ms));
+        rfOpFailAttempt();
+        now_ms += 200; // retry backoff
+    }
+    assert(transmissions == GDFU_MAX_RETRIES);
+    assert(rfDoneCmd == GDFU_PKT_START && !rfDoneOk);
+    assert(proxy_state.session_id == 7 && proxy_state.last_error == ERROR_NONE);
 }

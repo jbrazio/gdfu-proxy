@@ -5,6 +5,16 @@ import tempfile
 import unittest
 
 
+def extract(firmware: str, name: str) -> str:
+    """Returns the firmware function or class that starts with `name {`."""
+    start = firmware.index(name + " {")
+    end = firmware.index("{", start) + 1
+    depth = 1
+    while depth:
+        depth += (firmware[end] == "{") - (firmware[end] == "}")
+        end += 1
+    return firmware[start:end]
+
 class ProxySessionTests(unittest.TestCase):
     def test_session_and_discovery_rules_run_on_host(self) -> None:
         """Catches proxy session rules diverging from PROTOCOL_DFU_GFSK.md before flashing."""
@@ -36,23 +46,32 @@ class ProxySessionTests(unittest.TestCase):
         root = Path(__file__).parents[1]
         firmware = (root / "src/main.cpp").read_text()
         names = ["static bool rfOpArm()", "static bool loadBurstFrame()", "static bool startDataBurst()", "void rfOpFinish(bool ok)", "void rfOpFailAttempt()", "void serviceRadioQueue()"]
-        def extract(name):
-            start = firmware.index(name + " {")
-            brace = firmware.index("{", start)
-            depth = 1
-            end = brace + 1
-            while depth:
-                depth += (firmware[end] == "{") - (firmware[end] == "}")
-                end += 1
-            return firmware[start:end]
         harness = (root / "tests/burst_caller_harness.cpp").read_text()
-        harness = harness.replace("// FIRMWARE_FUNCTIONS", "\n".join(extract(n) for n in names))
+        harness = harness.replace("// FIRMWARE_FUNCTIONS", "\n".join(extract(firmware, n) for n in names))
         with tempfile.TemporaryDirectory() as output:
             source = Path(output) / "harness.cpp"
             source.write_text(harness)
             binary = Path(output) / "harness"
             subprocess.run(["c++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", str(root / "src"),
                             str(source), str(root / "src/gdfu_burst.c"), str(root / "src/gdfu_frame.c"), str(root / "src/gdfu_proxy_state.c"), "-o", str(binary)], check=True)
+            subprocess.run([str(binary)], check=True)
+
+    def test_firmware_ble_callbacks_on_host(self) -> None:
+        """Failed radio writes restore the read value; a disconnect drops the queued command."""
+        root = Path(__file__).parents[1]
+        firmware = (root / "src/main.cpp").read_text()
+        names = ["void publishConfig()", "void publishTxPower()", "static bool radioConfigBusy()",
+                 "class ServerCallbacks : public BLEServerCallbacks",
+                 "class ConfigCallbacks : public BLECharacteristicCallbacks",
+                 "class TxPowerCallbacks : public BLECharacteristicCallbacks"]
+        harness = (root / "tests/ble_callbacks_harness.cpp").read_text()
+        harness = harness.replace("// FIRMWARE_CODE", "\n".join(extract(firmware, n) + ";" for n in names))
+        with tempfile.TemporaryDirectory() as output:
+            source = Path(output) / "harness.cpp"
+            source.write_text(harness)
+            binary = Path(output) / "harness"
+            subprocess.run(["c++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", str(root / "src"),
+                            str(source), str(root / "src/gdfu_proxy_state.c"), "-o", str(binary)], check=True)
             subprocess.run([str(binary)], check=True)
 
     def test_oled_schedule_rules_run_on_host(self) -> None:

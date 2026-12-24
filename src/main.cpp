@@ -165,6 +165,7 @@ BLECharacteristic *pCharTxPower = nullptr;
 
 bool deviceConnected = false;
 volatile bool abortOnDisconnect = false;
+volatile uint8_t pendingCmd = 0; // set by CommandCallbacks, consumed by loop()
 bool radioReady = false;
 bool rxActive = false;
 uint32_t rxFailStreak = 0;
@@ -937,9 +938,10 @@ void rfOpFailAttempt() {
     if (rfOpAttempt < rfOpMaxRetries) {
         rfOpAttempt++;
         if (rfOpType == GDFU_PKT_START) {
-            // Session re-arm mirrors the old blocking loop. Keep the op alive
-            // through the 200 ms backoff; re-arm it from RF_STAGE_RETRY.
-            gdfu_proxy_start_session(&proxy_state, proxy_state.session_id, millis());
+            // Each attempt waits up to 15 s, so restart the 30 s session timeout
+            // or it ends the op early. Keep the op alive through the 200 ms
+            // backoff; re-arm it from RF_STAGE_RETRY.
+            gdfu_proxy_on_peer_traffic(&proxy_state, millis());
             rfOpRetryDelayUntil = millis() + 200;
             rfOpStage = RF_STAGE_RETRY;
             return;
@@ -1681,6 +1683,7 @@ class ServerCallbacks : public BLEServerCallbacks {
         (void)server;
         deviceConnected = false;
         lastAckRssi = 0;
+        pendingCmd = 0; // loop() must not run a command from a client that left
         abortOnDisconnect = proxy_state.phase == GDFU_PROXY_STREAMING;
         if (!abortOnDisconnect)
             clearTransfer();
@@ -1731,7 +1734,6 @@ class DataCallbacks : public BLECharacteristicCallbacks {
 // nonblocking: pendingCmd is consumed only when no command chain is active
 // (cmdState == CMD_NONE); completion flags rfDoneCmd/rfDoneOk are declared
 // with the RF op state at the top of the file.
-volatile uint8_t pendingCmd = 0;
 uint8_t pendingPayload[GDFU_MAX_PAYLOAD];
 volatile size_t pendingPayloadLen = 0;
 // FINISH_DFU option byte (bit 0: force a bootloader without the GFSK marker).
@@ -1810,6 +1812,7 @@ class ConfigCallbacks : public BLECharacteristicCallbacks {
         }
         uint8_t profile = static_cast<uint8_t>(val[0]);
         if (profile < GDFU_PROFILE_ID_433 || profile > GDFU_PROFILE_ID_915) {
+            publishConfig();            // restore the read value after an invalid write
             proxy_state.last_error = 2; // profile mismatch
             publishStatus(STATUS_ERROR);
             return;
@@ -1818,6 +1821,7 @@ class ConfigCallbacks : public BLECharacteristicCallbacks {
             saveRadioSettings();
             return;
         }
+        publishConfig(); // restore the read value after a failed radio start
         proxy_state.last_error = ERROR_RADIO;
         publishStatus(STATUS_ERROR);
     }
@@ -1849,6 +1853,7 @@ class TxPowerCallbacks : public BLECharacteristicCallbacks {
         // Keep the advertised setting truthful if the new radio initialization fails.
         txPowerDbm = oldPowerDbm;
         reinitRadio(active_profile);
+        publishTxPower();
         proxy_state.last_error = ERROR_RADIO;
         publishStatus(STATUS_ERROR);
     }
