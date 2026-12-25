@@ -14,6 +14,8 @@ All notable changes to this project are documented in this file. Format inspired
 
 ### Fixed
 
+- A second target waiting in range no longer delays an update. On SX1262 boards, a frame from another target stopped the receiver until the proxy sent the command again. `START` then took 15 to 30 s instead of about 8 s.
+
 - The proxy now sends `START` all five times to a target that doesn't answer, over about 76 s. It used to stop with a session error during the second one.
 
 - After a failed `RADIO_CONFIG` or `TX_POWER` write, reading the setting returns the value in use instead of the rejected one.

@@ -20,11 +20,27 @@ static void log_message(const char *fmt, ...) {
 #define portEXIT_CRITICAL(x) ((void)(x))
 #define RADIO_STATUS_OK 0
 #define RADIO_STATUS_CRC 2
+#define RADIO_STATUS_BUSY 3
 static unsigned radio_send_count = 0;
 #define RADIO_SEND_START_EX(...) (++radio_send_count, 0)
-#define RADIO_START_RECEIVE() 0
-#define RADIO_POLL_IRQ(p) (*(p) = 0, 0)
-#define RADIO_READ_RECEIVED(...) 0
+#define RADIO_SEND_POLL() 0
+// Like the SX1262, a good read leaves the receiver off and a CRC error does not.
+struct AirFrame { int status; bool decodes; gdfu_frame_t frame; };
+static std::vector<AirFrame> air;
+static gdfu_frame_t last_read;
+static bool receiver_on = false, last_read_decodes = false;
+static int start_receive_status = 0;
+static int fake_start_receive() { receiver_on = start_receive_status == 0; return start_receive_status; }
+static int fake_poll_irq(uint16_t *irq) { *irq = receiver_on && !air.empty(); return 0; }
+static int fake_read_received(size_t *len) {
+    const AirFrame next = air.front(); air.erase(air.begin());
+    last_read = next.frame; last_read_decodes = next.decodes; *len = 1;
+    if (next.status == RADIO_STATUS_OK) receiver_on = false;
+    return next.status;
+}
+#define RADIO_START_RECEIVE() fake_start_receive()
+#define RADIO_POLL_IRQ(p) fake_poll_irq(p)
+#define RADIO_READ_RECEIVED(buf, cap, len, rssi) ((void)(buf), fake_read_received(len))
 static constexpr size_t MAX_QUEUE_CHUNKS = 8, MAX_RF_FRAME = GDFU_MAX_FRAME_SIZE;
 static constexpr uint8_t ERROR_NONE = 0, ERROR_RADIO = 13, STATUS_ERROR = 4, STATUS_BUSY = 2, STATUS_STREAMING = 3;
 enum RfOpKind { RF_OP_NONE, RF_OP_DATA, RF_OP_CONTROL };
@@ -53,10 +69,11 @@ static uint32_t millis() { return now_ms; }
 static void publishStatus(int status) { published = status; }
 static void abortSessionOverRf(int error) { abort_error = error; }
 static void clearTransfer() {}
-static void serviceRfOps() {}
+void serviceRfOps();
 static void reinitRadio(uint8_t) {}
 static void publishDiscovery() {}
-static bool decodeAirFrame(const uint8_t *, size_t, gdfu_frame_t *) { return false; }
+static int8_t lastAckRssi = 0;
+static bool decodeAirFrame(const uint8_t *, size_t, gdfu_frame_t *out) { *out = last_read; return last_read_decodes; }
 
 // FIRMWARE_FUNCTIONS
 
@@ -145,4 +162,38 @@ int main() {
     assert(transmissions == GDFU_MAX_RETRIES);
     assert(rfDoneCmd == GDFU_PKT_START && !rfDoneOk);
     assert(proxy_state.session_id == 7 && proxy_state.last_error == ERROR_NONE);
+
+    // Issue #60: stray, undecoded and CRC-error frames must not cost the ACK that
+    // follows them in the same window, nor move its deadline.
+    gdfu_frame_t ack{};
+    ack.type = GDFU_PKT_ACK; ack.target_id = 1; ack.session_id = 7;
+    gdfu_frame_t beacon{};
+    beacon.type = GDFU_PKT_BEACON; beacon.target_id = 2;
+    const AirFrame strays[] = {{RADIO_STATUS_OK, true, beacon}, {RADIO_STATUS_OK, false, {}}, {RADIO_STATUS_CRC, false, {}}};
+    for (const AirFrame &stray : strays) {
+        rfOpKind = RF_OP_CONTROL; rfOpType = GDFU_PKT_START; rfOpSeq = ack.sequence = 0;
+        rfOpAttempt = 1; rfOpTimeoutMs = 15000; rfDoneOk = false;
+        assert(rfOpArm());
+        serviceRfOps(); // TX done, ACK window opens
+        assert(rfOpStage == RF_STAGE_ACK);
+        const uint32_t deadline = rfOpStageDeadline;
+        now_ms += 4900;
+        air = {stray};
+        serviceRfOps();
+        assert(rfOpStage == RF_STAGE_ACK && rfOpStageDeadline == deadline);
+        now_ms += 3200;
+        air = {{RADIO_STATUS_OK, true, ack}};
+        serviceRfOps();
+        assert(rfOpKind == RF_OP_NONE && rfDoneOk && rfOpAttempt == 1);
+
+        // A receiver that won't restart ends the attempt instead of waiting deaf.
+        rfOpKind = RF_OP_CONTROL;
+        assert(rfOpArm());
+        serviceRfOps();
+        air = {stray};
+        start_receive_status = 1;
+        serviceRfOps();
+        start_receive_status = 0;
+        assert(rfOpStage == RF_STAGE_RETRY && rfOpAttempt == 2);
+    }
 }
