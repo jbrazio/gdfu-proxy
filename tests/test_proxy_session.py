@@ -45,7 +45,7 @@ class ProxySessionTests(unittest.TestCase):
     def test_firmware_burst_callers_on_host(self) -> None:
         root = Path(__file__).parents[1]
         firmware = (root / "src/main.cpp").read_text()
-        names = ["static bool rfOpArm()", "static bool loadBurstFrame()", "static bool startDataBurst()", "void rfOpFinish(bool ok)", "void rfOpFailAttempt()", "void serviceRadioQueue()"]
+        names = ["static bool rfOpArm()", "static bool loadBurstFrame()", "static bool startDataBurst()", "void rfOpFinish(bool ok)", "bool rfOpStartAckStage()", "void rfOpFailAttempt()", "void serviceRfOps()", "void serviceRadioQueue()"]
         harness = (root / "tests/burst_caller_harness.cpp").read_text()
         harness = harness.replace("// FIRMWARE_FUNCTIONS", "\n".join(extract(firmware, n) for n in names))
         with tempfile.TemporaryDirectory() as output:

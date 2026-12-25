@@ -995,12 +995,9 @@ void serviceRfOps() {
             size_t rx_length = 0;
             int8_t rssi = 0;
             const int state = RADIO_READ_RECEIVED(rx_buf, sizeof(rx_buf), &rx_length, &rssi);
-            if (state == RADIO_STATUS_CRC) {
-                RADIO_START_RECEIVE();
-                // CRC frames never consume the reply deadline (as before).
-            } else if (state != RADIO_STATUS_OK) {
+            if (state != RADIO_STATUS_OK && state != RADIO_STATUS_CRC) {
                 rfOpStageDeadline = 0;
-            } else {
+            } else if (state == RADIO_STATUS_OK) {
                 gdfu_frame_t rx_frame;
                 if (decodeAirFrame(rx_buf, rx_length, &rx_frame)) {
                     oledDirty = true;
@@ -1027,7 +1024,6 @@ void serviceRfOps() {
                             return;
                         }
                     }
-                    // Stray frames: keep waiting, deadline preserved (as before).
                 } else {
                     static uint32_t lastUndecoded = 0;
                     if (millis() - lastUndecoded > 10000) {
@@ -1036,6 +1032,10 @@ void serviceRfOps() {
                     }
                 }
             }
+            // Not our reply: keep listening on the same deadline. The SX1262 read
+            // left the radio in standby. If RX won't start, end the attempt now.
+            if (RADIO_START_RECEIVE() != RADIO_STATUS_OK)
+                rfOpStageDeadline = millis();
         }
 
         if (rfOpKind != RF_OP_NONE &&
