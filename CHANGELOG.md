@@ -26,6 +26,8 @@ All notable changes to this project are documented in this file. Format inspired
 
 - An `ABORT` from the app during streaming now reaches the target. The proxy used to drop it, so the target stayed in the old session and didn't show up in discovery for 30 s. A late ACK for a cancelled data frame can no longer pass for the target's answer to the `ABORT`, and a lost `ABORT` is resent up to five times within about 4 s. A second `ABORT`, such as "Try again" right after a cancel, no longer stops those resends.
 
+- SX1262 boards now calibrate image rejection for the right band on the 433 MHz and 868 MHz profiles. A bench test at 433 MHz showed no significant change in reception.
+
 ## [2026.12.3] - 2026-12-13
 
 ### Changed

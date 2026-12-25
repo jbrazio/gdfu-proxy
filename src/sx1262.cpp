@@ -174,10 +174,12 @@ int sx1262_init() {
     const uint8_t tcxo[] = {OP_SET_DIO3_AS_TCXO, 0x02, 0x00, 0x01, 0x40};
     const uint8_t rfsw[] = {OP_SET_DIO2_AS_RF_SWITCH, 0x01};
     const uint8_t cal[] = {OP_CALIBRATE, 0x7F};
+    // Datasheet Rev 2.2, table 9-2; each step is 4 MHz. If a profile frequency changes,
+    // the range must include the new one, both here and in gdfu-bootloader.
     const uint8_t cal_image[] = {
         OP_CALIBRATE_IMAGE,
-        static_cast<uint8_t>(config.frequency_hz > 900000000u ? 0xE1 : 0xD7),
-        static_cast<uint8_t>(config.frequency_hz > 900000000u ? 0xE9 : config.frequency_hz > 800000000u ? 0xD8 : 0xDB),
+        static_cast<uint8_t>(config.frequency_hz > 900000000u ? 0xE1 : config.frequency_hz > 800000000u ? 0xD7 : 0x6B),
+        static_cast<uint8_t>(config.frequency_hz > 900000000u ? 0xE9 : config.frequency_hz > 800000000u ? 0xDB : 0x6F),
     };
     const uint8_t packet_type[] = {OP_SET_PACKET_TYPE, 0x00};
     // After TX_DONE fall back to STDBY_XOSC, not STDBY_RC: the TCXO keeps running.

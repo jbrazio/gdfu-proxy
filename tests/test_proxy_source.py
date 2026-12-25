@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 import unittest
 
 
@@ -20,6 +21,22 @@ class ProxySourceTests(unittest.TestCase):
             "0x08, 0xAC, 0x96",  # RX boosted gain
         ):
             self.assertIn(token, driver)
+
+    def test_sx1262_image_calibration_includes_profile_frequencies(self) -> None:
+        root = Path(__file__).parents[1] / "src"
+        driver = (root / "sx1262.cpp").read_text(encoding="utf-8")
+        table = driver[driver.index("const uint8_t cal_image[]") : driver.index("const uint8_t packet_type[]")]
+        low, high = (
+            [int(value, 16) for value in re.findall(r"0x[0-9A-F]{2}", line)]
+            for line in table.splitlines()
+            if "static_cast" in line
+        )
+        self.assertEqual(list(zip(low, high)), [(0xE1, 0xE9), (0xD7, 0xDB), (0x6B, 0x6F)])
+        config = (root / "gdfu_config.h").read_text(encoding="utf-8")
+        profiles = [int(f) for f in re.findall(r"#define GDFU_FREQUENCY_HZ (\d+)u", config)]
+        self.assertEqual(len(profiles), 3)
+        for (first, last), frequency in zip(zip(low, high), sorted(profiles, reverse=True)):
+            self.assertTrue(first * 4_000_000 <= frequency <= last * 4_000_000, frequency)
 
     def test_sx1262_gfsk_rssi_uses_rssi_sync_not_rx_status(self) -> None:
         driver = (Path(__file__).parents[1] / "src" / "sx1262.cpp").read_text(encoding="utf-8")
