@@ -57,10 +57,12 @@ class ProxySessionTests(unittest.TestCase):
             subprocess.run([str(binary)], check=True)
 
     def test_firmware_ble_callbacks_on_host(self) -> None:
-        """Failed radio writes restore the read value; a disconnect drops the queued command."""
+        """Failed radio writes restore the read value; a disconnect drops the queued command;
+        discovery and TARGET_AUTH carry the capabilities and challenge."""
         root = Path(__file__).parents[1]
         firmware = (root / "src/main.cpp").read_text()
         names = ["void publishConfig()", "void publishTxPower()", "static bool radioConfigBusy()",
+                 "void publishDiscovery()", "class TargetAuthCallbacks : public BLECharacteristicCallbacks",
                  "class ServerCallbacks : public BLEServerCallbacks",
                  "class ConfigCallbacks : public BLECharacteristicCallbacks",
                  "class TxPowerCallbacks : public BLECharacteristicCallbacks"]

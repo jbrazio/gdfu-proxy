@@ -16,8 +16,8 @@ static void log_message(const char *fmt, ...) {
 }
 #define DEBUG_SERIAL(...) log_message(__VA_ARGS__)
 #define DEBUG_PRINTLN(...) ((void)0)
-#define portENTER_CRITICAL(x) ((void)(x))
-#define portEXIT_CRITICAL(x) ((void)(x))
+#define portENTER_CRITICAL(x) ((void)(++*(x)))
+#define portEXIT_CRITICAL(x) ((void)(--*(x)))
 #define RADIO_STATUS_OK 0
 #define RADIO_STATUS_CRC 2
 #define RADIO_STATUS_BUSY 3
@@ -63,7 +63,7 @@ static gdfu_burst_t burst{};
 static gdfu_burst_frame_t burstFrame{};
 static std::array<gdfu_burst_chunk_t, MAX_QUEUE_CHUNKS> queue{};
 static volatile size_t queueCount = 0;
-static int queueMux = 0, abort_error = 0, published = 0;
+static int queueMux = 0, beaconMux = 0, abort_error = 0, published = 0;
 static uint32_t now_ms = 100;
 static uint32_t millis() { return now_ms; }
 static void publishStatus(int status) { published = status; }

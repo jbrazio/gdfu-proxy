@@ -417,6 +417,7 @@ class ProxySourceTests(unittest.TestCase):
             "CHAR_CONFIG_UUID": "7e4c2a10-8b31-4f9d-a600-000000000010",
             "CHAR_TX_POWER_UUID": "7e4c2a10-8b31-4f9d-a600-000000000011",
             "CHAR_DISCOVERY_UUID": "7e4c2a10-8b31-4f9d-a600-000000000020",
+            "CHAR_TARGET_AUTH_UUID": "7e4c2a10-8b31-4f9d-a600-000000000021",
             "CHAR_COMMAND_UUID": "7e4c2a10-8b31-4f9d-a600-000000000030",
             "CHAR_DATA_UUID": "7e4c2a10-8b31-4f9d-a600-000000000031",
             "CHAR_STATUS_UUID": "7e4c2a10-8b31-4f9d-a600-000000000032",
@@ -456,9 +457,19 @@ class ProxySourceTests(unittest.TestCase):
         self.assertIn("clearIrq(IRQ_ALL)", body)
 
     def test_proxy_reserves_every_gatt_attribute_handle(self) -> None:
-        """The 7-characteristic GDFU service needs 17 attributes, not the library default 15."""
+        """Bluedroid drops the attributes that do not fit in the reserved handles."""
         source = (Path(__file__).parents[1] / "src" / "main.cpp").read_text(encoding="utf-8")
-        self.assertIn("createService(BLEUUID(SERVICE_UUID), 30)", source)
+        reserved = int(re.search(r"createService\(BLEUUID\(SERVICE_UUID\), (\d+)\)", source)[1])
+        characteristics = len(re.findall(r"createCharacteristic\(", source))
+        self.assertEqual(characteristics, 13)
+        self.assertLessEqual(1 + 2 * characteristics + source.count("new BLE2902()"), reserved)
+
+    def test_target_auth_is_read_only_and_leaves_the_protocol_version(self) -> None:
+        """Apps find the feature by the presence of ...0021, not by VERSION_CAPS."""
+        source = (Path(__file__).parents[1] / "src" / "main.cpp").read_text(encoding="utf-8")
+        self.assertRegex(source, r"createCharacteristic\(CHAR_TARGET_AUTH_UUID, BLECharacteristic::PROPERTY_READ\);")
+        self.assertIn("setCallbacks(new TargetAuthCallbacks())", source)
+        self.assertIn("versionData[] = {0x01, 0x01, 0x00, 0x00, 0x00, 0x07, 0x00, 0xC0};", source)
 
     def test_proxy_refreshes_discovery_ttls_without_new_beacons(self) -> None:
         """A characteristic read after expiry must not expose its last live TTL snapshot."""
@@ -539,7 +550,7 @@ class ProxySourceTests(unittest.TestCase):
         self.assertIn("micros() - lastRxUs < GDFU_FAST_TURNAROUND_US", driver)
         main = (src / "main.cpp").read_text(encoding="utf-8")
         # Offered only to a target whose beacon announced it, used only once the target agreed.
-        self.assertIn("bcn.payload, bcn.length, rssi, millis());", main)
+        self.assertIn("bcn.payload, bcn.length, rssi, now);", main)
         self.assertIn("fastLink = RADIO_FAST_LINK && (rfAckCaps & GDFU_CAP_FAST_LINK) != 0;", main)
         self.assertIn("RADIO_SEND_START_EX(rfOpFrame, rfOpFrameLen, fastLink)", main)
         clear = main[main.index("void clearTransfer()") :]
