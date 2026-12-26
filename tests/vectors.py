@@ -62,7 +62,7 @@ def _auth_c_lines() -> list[str]:
     lines = ["", "// Authenticated transfer: the `auth` section."]
     lines += [f"#define GDFU_AUTH_TARGET_ID 0x{auth['target_id']}u", f"#define GDFU_AUTH_SESSION_ID 0x{auth['session_id']}ULL"]
     lines += [f"#define GDFU_AUTH_DATA{index}_OFFSET 0x{data['offset']}u" for index, data in enumerate(auth["data"])]
-    return lines + [f"static const uint8_t gdfu_auth_{name}[] = {_c_bytes(bytes.fromhex(value))};" for name, value in arrays.items()]
+    return lines + [f"static const uint8_t auth_vector_{name}[] = {_c_bytes(bytes.fromhex(value))};" for name, value in arrays.items()]
 
 def _c_bytes(data: bytes) -> str:
     return "{ " + ", ".join(f"0x{byte:02X}" for byte in data) + " }" if data else "{ 0 }"
@@ -71,7 +71,7 @@ def _c_bytes(data: bytes) -> str:
 def c_header() -> str:
     """Renders the vectors as a C header so C codec tests need no JSON parser.
 
-    Defines `gdfu_test_vectors[]`, `GDFU_TEST_VECTOR_COUNT` and the `gdfu_auth_*` arrays. Regenerate the committed copy with
+    Defines `gdfu_test_vectors[]`, `GDFU_TEST_VECTOR_COUNT` and the `auth_vector_*` arrays. Regenerate the committed copy with
     `python3 tests/vectors.py > tests/gdfu_test_vectors.h`; a host test fails when it is stale.
     """
     lines = [
