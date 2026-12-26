@@ -8,10 +8,15 @@ from gatt_protocol import (  # noqa: E402
     COMMAND_UUID,
     DATA_UUID,
     DISCOVERY_UUID,
+    REQUIRED_UUIDS,
     STATUS_UUID,
+    TARGET_AUTH_UUID,
     GattContractError,
+    TargetAuth,
     bluetoothctl_scan_commands,
     controller_address,
+    parse_target_auth,
+    protected_targets,
     select_live_target,
     status_cccd_handle,
     value_handles,
@@ -81,6 +86,26 @@ handle: 0x0053, uuid: 00002902-0000-1000-8000-00805f9b34fb
         """START must not run after discovery has no live target."""
         discovery = bytes([1, 0x00, 0x00, 0x00, 0x01, 1, 0xA0, 0x00, 0x00])
         self.assertIsNone(select_live_target(discovery))
+
+    def test_discovery_trailer_marks_protected_targets(self) -> None:
+        """The capabilities follow the board IDs, in record order."""
+        records = bytes.fromhex("0000000101A00004" "0000000201B0000F")
+        released = bytes([2]) + records + bytes([5, 7])
+        self.assertEqual(protected_targets(released + bytes([0x01, 0x03])), {bytes.fromhex("00000002")})
+        self.assertEqual(protected_targets(released), set())  # proxy without the trailer
+        self.assertEqual(protected_targets(b""), set())
+        self.assertEqual(select_live_target(released + bytes([0x01, 0x03])), bytes.fromhex("00000002"))
+
+    def test_target_auth_value(self) -> None:
+        challenge, fingerprint = bytes(range(16)), bytes.fromhex("A0A1A2A3")
+        value = bytes.fromhex("0102030403") + challenge + fingerprint
+        self.assertEqual(parse_target_auth(value), TargetAuth(bytes.fromhex("01020304"), 3, challenge, fingerprint))
+        self.assertIsNone(parse_target_auth(bytes(25)))  # nothing selected, or expired
+        with self.assertRaises(GattContractError):
+            parse_target_auth(value[:24])
+
+    def test_released_proxies_without_target_auth_stay_usable(self) -> None:
+        self.assertNotIn(TARGET_AUTH_UUID, REQUIRED_UUIDS)
 
     def test_application_transfer_bytes_pads_only_final_partial_word(self) -> None:
         """START declares exact image size; RF DATA pads final word."""

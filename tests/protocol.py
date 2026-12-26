@@ -14,6 +14,8 @@ CRC = struct.Struct(">I")
 MAX_PAYLOAD = 192
 FLAG_MORE = 0x01  # DATA in a fast-link session: another DATA frame follows
 CAP_FAST_LINK = 0x01  # BEACON byte 1, SET_TX_POWER byte 1, its ACK payload byte 0
+CAP_AUTH = 0x02  # BEACON byte 1: the target holds a device key
+NACK_AUTH = 16  # authentication required or failed
 
 
 class FrameError(ValueError):
