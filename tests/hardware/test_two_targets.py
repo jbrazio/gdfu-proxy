@@ -19,6 +19,9 @@ import select
 import sys
 import time
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "scripts"))
+from gatttool_link import HCI_DEV  # noqa: E402
+
 
 def open_gatttool(mac: str):
     master, slave = pty.openpty()
@@ -29,7 +32,7 @@ def open_gatttool(mac: str):
         os.dup2(slave, 1)
         os.dup2(slave, 2)
         os.close(slave)
-        os.execvp("gatttool", ["gatttool", "-i", "hci1", "-b", mac, "-I"])
+        os.execvp("gatttool", ["gatttool", *(["-i", HCI_DEV] if HCI_DEV else []), "-b", mac, "-I"])
     os.close(slave)
     return master, pid
 
