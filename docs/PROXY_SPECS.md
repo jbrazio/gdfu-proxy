@@ -34,7 +34,9 @@ RF operation is nonblocking: `sx1262_send_start` arms a transmit, `sx1262_send_p
 
 ## Target discovery
 
-The proxy decodes beacons and caches them in a table of 16 entries with a 15 s TTL. Each entry keeps the beacon's board ID and capabilities, or 0 when an older bootloader sends none. When the table is full, the oldest entry goes. `TARGET_DISCOVERY` is republished every second with each entry's remaining TTL, so a BLE read never exposes an expired snapshot.
+The proxy decodes beacons and caches them in a table of 16 entries with a 15 s TTL. Each entry keeps the beacon's board ID and capabilities, or 0 when an older bootloader sends none. For a target with a device key it also keeps the 16-byte challenge and the 4-byte key fingerprint. When the table is full, the oldest entry goes. `TARGET_DISCOVERY` is republished every second with each entry's remaining TTL, so a BLE read never exposes an expired snapshot. `TARGET_AUTH` gives the challenge and fingerprint of the selected target. The proxy builds its value when a client reads it. `loop()` writes the table and the BLE task reads it, so a spinlock (`beaconMux`) keeps one read from mixing two challenges.
+
+The proxy has no key and does no cryptography. It relays the sealed `START` and `DATA` payloads of an authenticated update unchanged. It sends `SET_TX_POWER` only before the first `DATA`, because a target with a key refuses it later.
 
 ## Queue and RF window
 
