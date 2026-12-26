@@ -4,6 +4,9 @@ import subprocess
 import tempfile
 import unittest
 
+from protocol import CAP_AUTH, CAP_FAST_LINK, decode_frame, parse_beacon
+from vectors import load_auth
+
 
 def extract(firmware: str, name: str) -> str:
     """Returns the firmware function or class that starts with `name {`."""
@@ -83,6 +86,25 @@ class ProxySessionTests(unittest.TestCase):
                             *(str(root / "src" / name) for name in ("gdfu_burst.c", "gdfu_frame.c", "gdfu_proxy_state.c")),
                             "-o", str(binary)], check=True)
             subprocess.run([str(binary)], check=True, stdout=subprocess.DEVNULL)
+
+            auth = load_auth()
+            result = subprocess.run([str(binary), auth["beacon"]["hex"], auth["start"]["payload"],
+                                     *(data["payload"] for data in auth["data"])],
+                                    capture_output=True, text=True, check=True)
+        target_auth, *frames = result.stdout.split()
+        caps = CAP_FAST_LINK | CAP_AUTH
+        self.assertEqual(target_auth, f"{auth['target_id']}{caps:02X}{auth['challenge']}{auth['fingerprint']}")
+        self.assertEqual(frames[int(auth["start"]["sequence"], 16)], auth["start"]["hex"])
+        data = auth["data"][1]
+        self.assertEqual(frames[int(data["sequence"], 16)], data["hex"])
+
+    def test_beacon_payload_parser_reads_the_auth_vector(self) -> None:
+        auth = load_auth()
+        beacon = parse_beacon(decode_frame(bytes.fromhex(auth["beacon"]["hex"])).payload)
+        self.assertEqual(beacon, (5, CAP_FAST_LINK | CAP_AUTH, bytes.fromhex(auth["challenge"]),
+                                  bytes.fromhex(auth["fingerprint"])))
+        self.assertEqual(parse_beacon(b"\x05\x01"), (5, 1, bytes(16), bytes(4)))
+        self.assertEqual(parse_beacon(b""), (0, 0, bytes(16), bytes(4)))
 
     def test_firmware_ble_callbacks_on_host(self) -> None:
         """Failed radio writes restore the read value; a disconnect drops the queued command;

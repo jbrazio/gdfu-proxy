@@ -38,12 +38,14 @@ static void delay(uint32_t ms) { now_ms += ms; }
 
 // Fake radio. The target sees each frame and may queue one reply.
 static std::vector<gdfu_frame_t> sent;
+static std::vector<std::string> sent_raw;
 static std::vector<std::vector<uint8_t>> air;
 static std::function<void(const gdfu_frame_t &)> target;
 static int fake_send(const uint8_t *data, size_t length) {
     gdfu_frame_t frame;
     assert(gdfu_frame_decode(data, length, &frame));
     sent.push_back(frame);
+    sent_raw.emplace_back(reinterpret_cast<const char *>(data), length);
     target(frame);
     return RADIO_STATUS_OK;
 }
@@ -174,9 +176,44 @@ static void update(const std::string &beacon, const std::string &start, const st
     assert(sent.back().type == GDFU_PKT_FINISH && sent.back().offset == offset && sent.back().length == 0);
 }
 
-int main() {
+static std::string unhex(const std::string &hex) {
+    std::string out;
+    for (size_t i = 0; i < hex.size(); i += 2) out.push_back(static_cast<char>(std::stoi(hex.substr(i, 2), nullptr, 16)));
+    return out;
+}
+static void print_hex(const std::string &data) {
+    for (const char c : data) printf("%02X", static_cast<uint8_t>(c));
+    puts("");
+}
+
+// Replays the shared `auth` vectors: the beacon arrives over the air, the sealed
+// payloads over BLE. Prints TARGET_AUTH, then every frame sent.
+static void replay(char **argv) {
+    active_profile = GDFU_PROFILE_ID_868;
+    target = good_target;
+    target_fast = true;
+    const std::string beacon = unhex(argv[0]);
+    air.emplace_back(beacon.begin(), beacon.end());
+    run(10);
+    write(command_impl, std::string("\x01\x01\x02\x03\x04", 5));
+    uint8_t value[GDFU_TARGET_AUTH_SIZE];
+    gdfu_proxy_target_auth(&proxy_state, now_ms, value);
+    print_hex({reinterpret_cast<const char *>(value), sizeof(value)});
+    write(command_impl, "\x02" + unhex(argv[1]));
+    run(50);
+    assert(state() == STATUS_STREAMING);
+    for (const char *chunk : {argv[2], argv[3], argv[3]}) write(data_impl, unhex(chunk)); // the third one sets MORE
+    run(50);
+    for (const std::string &frame : sent_raw) print_hex(frame);
+}
+
+int main(int argc, char **argv) {
     pCharStatus = &status_char;
     radioReady = true;
+    if (argc == 5) {
+        replay(argv + 1);
+        return 0;
+    }
     const std::string protected_beacon = std::string("\x05\x02") + pattern(20, 0x10);
     const std::string protected_fast = std::string("\x05\x03") + pattern(20, 0x10);
     const std::string sealed_start = pattern(36, 0x40), plain_start = pattern(16, 0x40);

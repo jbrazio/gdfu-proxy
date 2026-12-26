@@ -164,3 +164,10 @@ class TransferState:
         self._last_sequence = event.sequence
         self._last_offset = event.offset
         return ReceiveResult(self.confirmed_offset, False)
+
+def parse_beacon(payload: bytes) -> tuple[int, int, bytes, bytes]:
+    """Returns (board, caps, challenge, fingerprint); fields the target did not send are zero."""
+    board, caps = payload[:2].ljust(2, b"\0")
+    if len(payload) < 22 or not caps & CAP_AUTH:
+        return board, caps, bytes(16), bytes(4)
+    return board, caps, payload[2:18], payload[18:22]
