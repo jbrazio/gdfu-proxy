@@ -539,7 +539,7 @@ class ProxySourceTests(unittest.TestCase):
         self.assertIn("micros() - lastRxUs < GDFU_FAST_TURNAROUND_US", driver)
         main = (src / "main.cpp").read_text(encoding="utf-8")
         # Offered only to a target whose beacon announced it, used only once the target agreed.
-        self.assertIn("bcn.length > 1 ? bcn.payload[1] : 0u", main)
+        self.assertIn("bcn.payload, bcn.length, rssi, millis());", main)
         self.assertIn("fastLink = RADIO_FAST_LINK && (rfAckCaps & GDFU_CAP_FAST_LINK) != 0;", main)
         self.assertIn("RADIO_SEND_START_EX(rfOpFrame, rfOpFrameLen, fastLink)", main)
         clear = main[main.index("void clearTransfer()") :]

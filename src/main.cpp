@@ -1150,10 +1150,7 @@ void serviceRadioQueue() {
         oledDirty = true;
         DEBUG_SERIAL("[RX] beacon target=%08lX profile=%u rssi=%d\n", (unsigned long)bcn.target_id,
                      (unsigned)bcn.profile, (int)rssi);
-        // Board ID: beacon payload byte 0; older bootloaders send none (0 = unknown).
-        // Capabilities: payload byte 1, from bootloaders with the fast link.
-        gdfu_proxy_on_beacon(&proxy_state, bcn.target_id, bcn.profile, bcn.length > 0 ? bcn.payload[0] : 0u,
-                             bcn.length > 1 ? bcn.payload[1] : 0u, rssi, millis());
+        gdfu_proxy_on_beacon(&proxy_state, bcn.target_id, bcn.profile, bcn.payload, bcn.length, rssi, millis());
         publishDiscovery();
     } else {
         static uint32_t lastDump = 0;

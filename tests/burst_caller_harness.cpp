@@ -145,7 +145,7 @@ int main() {
 
     // Issue #56: a target that never answers START gets all five transmissions.
     gdfu_proxy_init(&proxy_state);
-    gdfu_proxy_on_beacon(&proxy_state, 1, GDFU_PROFILE_ID_433, 0, 0, -50, now_ms);
+    gdfu_proxy_on_beacon(&proxy_state, 1, GDFU_PROFILE_ID_433, nullptr, 0, -50, now_ms);
     assert(gdfu_proxy_select_target(&proxy_state, 1, now_ms));
     assert(gdfu_proxy_start_session(&proxy_state, 7, now_ms));
     rfOpKind = RF_OP_CONTROL; rfOpType = GDFU_PKT_START; rfOpFlags = 0;
