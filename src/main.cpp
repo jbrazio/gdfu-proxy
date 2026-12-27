@@ -45,6 +45,7 @@
 #define CHAR_CONFIG_UUID "7e4c2a10-8b31-4f9d-a600-000000000010"  // Radio: 0010-001f
 #define CHAR_TX_POWER_UUID "7e4c2a10-8b31-4f9d-a600-000000000011"
 #define CHAR_DISCOVERY_UUID "7e4c2a10-8b31-4f9d-a600-000000000020" // Discovery: 0020-002f
+#define CHAR_TARGET_AUTH_UUID "7e4c2a10-8b31-4f9d-a600-000000000021"
 #define CHAR_COMMAND_UUID "7e4c2a10-8b31-4f9d-a600-000000000030"   // DFU transport: 0030-003f
 #define CHAR_DATA_UUID "7e4c2a10-8b31-4f9d-a600-000000000031"
 #define CHAR_STATUS_UUID "7e4c2a10-8b31-4f9d-a600-000000000032"
@@ -233,6 +234,9 @@ uint32_t session_total_bytes =
     0; // image size parsed from the START payload; drives the progress bar
 
 gdfu_proxy_state_t proxy_state;
+// loop() writes discovery entries, the BLE task reads them for SELECT_TARGET and
+// TARGET_AUTH: unlocked, a read could mix two challenges.
+portMUX_TYPE beaconMux = portMUX_INITIALIZER_UNLOCKED;
 uint8_t active_profile = GDFU_DEFAULT_PROFILE;
 uint8_t txPowerDbm = GDFU_DEFAULT_TX_POWER_DBM;
 Preferences radioPreferences;
@@ -629,9 +633,10 @@ void publishDiscovery() {
     if (pCharDiscovery == nullptr)
         return;
     uint32_t now = millis();
-    // [count][count x 8-byte record][count x board_id]: old apps ignore the trailer.
-    uint8_t payload[1 + GDFU_PROXY_DISCOVERY_CAPACITY * 9] = {};
+    // [count][count x 8-byte record][count x board_id][count x caps]: old apps ignore the trailers.
+    uint8_t payload[1 + GDFU_PROXY_DISCOVERY_CAPACITY * 10] = {};
     uint8_t boards[GDFU_PROXY_DISCOVERY_CAPACITY] = {};
+    uint8_t caps[GDFU_PROXY_DISCOVERY_CAPACITY] = {};
     uint8_t live = 0;
 
     for (size_t i = 0; i < proxy_state.beacon_count; ++i) {
@@ -644,13 +649,15 @@ void publishDiscovery() {
             uint16_t ttl_s = static_cast<uint16_t>((GDFU_PROXY_DISCOVERY_TTL_MS - age) / 1000u);
             writeU16(&payload[offset + 6], ttl_s);
             boards[live] = proxy_state.beacons[i].board;
+            caps[live] = proxy_state.beacons[i].caps;
             ++live;
         }
     }
 
     payload[0] = live;
     memcpy(&payload[1 + live * 8], boards, live);
-    pCharDiscovery->setValue(payload, 1 + live * 9);
+    memcpy(&payload[1 + live * 9], caps, live);
+    pCharDiscovery->setValue(payload, 1 + live * 10);
     if (deviceConnected) {
         pCharDiscovery->notify();
     }
@@ -1150,10 +1157,10 @@ void serviceRadioQueue() {
         oledDirty = true;
         DEBUG_SERIAL("[RX] beacon target=%08lX profile=%u rssi=%d\n", (unsigned long)bcn.target_id,
                      (unsigned)bcn.profile, (int)rssi);
-        // Board ID: beacon payload byte 0; older bootloaders send none (0 = unknown).
-        // Capabilities: payload byte 1, from bootloaders with the fast link.
-        gdfu_proxy_on_beacon(&proxy_state, bcn.target_id, bcn.profile, bcn.length > 0 ? bcn.payload[0] : 0u,
-                             bcn.length > 1 ? bcn.payload[1] : 0u, rssi, millis());
+        const uint32_t now = millis();
+        portENTER_CRITICAL(&beaconMux);
+        gdfu_proxy_on_beacon(&proxy_state, bcn.target_id, bcn.profile, bcn.payload, bcn.length, rssi, now);
+        portEXIT_CRITICAL(&beaconMux);
         publishDiscovery();
     } else {
         static uint32_t lastDump = 0;
@@ -1768,7 +1775,11 @@ class CommandCallbacks : public BLECharacteristicCallbacks {
             }
             DEBUG_SERIAL("[CMD] select tid=%08X count=%u phase=%d age=%u\n", tid,
                            proxy_state.beacon_count, proxy_state.phase, age);
-            if (gdfu_proxy_select_target(&proxy_state, tid, millis())) {
+            const uint32_t now = millis();
+            portENTER_CRITICAL(&beaconMux);
+            const bool selected = gdfu_proxy_select_target(&proxy_state, tid, now);
+            portEXIT_CRITICAL(&beaconMux);
+            if (selected) {
                 lastAckRssi = 0; // don't report the previous target's link
                 publishStatus(STATUS_IDLE);
             } else {
@@ -1856,6 +1867,20 @@ class TxPowerCallbacks : public BLECharacteristicCallbacks {
         publishTxPower();
         proxy_state.last_error = ERROR_RADIO;
         publishStatus(STATUS_ERROR);
+    }
+};
+
+// Built at read time, so selection, new beacons and expiry need no update of
+// their own. The BLE library calls onRead for the first packet of a read only,
+// so a long read stays on one challenge.
+class TargetAuthCallbacks : public BLECharacteristicCallbacks {
+    void onRead(BLECharacteristic *characteristic) override {
+        uint8_t value[GDFU_TARGET_AUTH_SIZE];
+        const uint32_t now = millis();
+        portENTER_CRITICAL(&beaconMux);
+        gdfu_proxy_target_auth(&proxy_state, now, value);
+        portEXIT_CRITICAL(&beaconMux);
+        characteristic->setValue(value, sizeof(value));
     }
 };
 
@@ -1957,7 +1982,7 @@ void setup() {
     BLEDevice::setMTU(247); // file blocks are up to 164 B; avoid relying on long reads/writes
     pServer = BLEDevice::createServer();
     pServer->setCallbacks(new ServerCallbacks());
-    // Handle budget: 1 service decl + 12 real characteristics * 2 + 2 CCCDs = 27; the library
+    // Handle budget: 1 service decl + 13 real characteristics * 2 + 2 CCCDs = 29; the library
     // default of 15 silently truncates the table after the STATUS CCCD (bluedroid rejects the
     // remaining attribute registrations). Reserve 30 so every characteristic reaches the air.
     BLEService *service = pServer->createService(BLEUUID(SERVICE_UUID), 30);
@@ -1984,6 +2009,10 @@ void setup() {
         CHAR_DISCOVERY_UUID, BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY);
     pCharDiscovery->addDescriptor(new BLE2902());
     publishDiscovery();
+
+    BLECharacteristic *targetAuth =
+        service->createCharacteristic(CHAR_TARGET_AUTH_UUID, BLECharacteristic::PROPERTY_READ);
+    targetAuth->setCallbacks(new TargetAuthCallbacks());
 
     pCharCommand =
         service->createCharacteristic(CHAR_COMMAND_UUID, BLECharacteristic::PROPERTY_WRITE);

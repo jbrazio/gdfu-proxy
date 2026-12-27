@@ -48,6 +48,22 @@ def load_vectors() -> list[Vector]:
     ]
 
 
+def load_auth() -> dict:
+    """The `auth` section: authenticated transfer (gdfu-bootloader docs/PROTOCOL_AUTH.md)."""
+    return json.loads(VECTORS_PATH.read_text(encoding="utf-8"))["auth"]
+
+def _auth_c_lines() -> list[str]:
+    auth = load_auth()
+    arrays = {name: auth[name] for name in ("key", "challenge", "app_nonce", "fingerprint", "k_enc", "k_mac")}
+    arrays |= {f"beacon_{name}": auth["beacon"][name] for name in ("payload", "hex")}
+    arrays |= {f"start_{name}": auth["start"][name] for name in ("image", "payload", "hex")}
+    for index, data in enumerate(auth["data"]):
+        arrays |= {f"data{index}_{name}": data[name] for name in ("plain", "payload", "hex") if name in data}
+    lines = ["", "// Authenticated transfer: the `auth` section."]
+    lines += [f"#define GDFU_AUTH_TARGET_ID 0x{auth['target_id']}u", f"#define GDFU_AUTH_SESSION_ID 0x{auth['session_id']}ULL"]
+    lines += [f"#define GDFU_AUTH_DATA{index}_OFFSET 0x{data['offset']}u" for index, data in enumerate(auth["data"])]
+    return lines + [f"static const uint8_t auth_vector_{name}[] = {_c_bytes(bytes.fromhex(value))};" for name, value in arrays.items()]
+
 def _c_bytes(data: bytes) -> str:
     return "{ " + ", ".join(f"0x{byte:02X}" for byte in data) + " }" if data else "{ 0 }"
 
@@ -55,7 +71,7 @@ def _c_bytes(data: bytes) -> str:
 def c_header() -> str:
     """Renders the vectors as a C header so C codec tests need no JSON parser.
 
-    Defines `gdfu_test_vectors[]` and `GDFU_TEST_VECTOR_COUNT`. Regenerate the committed copy with
+    Defines `gdfu_test_vectors[]`, `GDFU_TEST_VECTOR_COUNT` and the `auth_vector_*` arrays. Regenerate the committed copy with
     `python3 tests/vectors.py > tests/gdfu_test_vectors.h`; a host test fails when it is stale.
     """
     lines = [
@@ -102,6 +118,7 @@ def c_header() -> str:
         )
     lines += ["", "static const gdfu_test_vector_t gdfu_test_vectors[] = {", *entries, "};", ""]
     lines.append("#define GDFU_TEST_VECTOR_COUNT (sizeof(gdfu_test_vectors) / sizeof(gdfu_test_vectors[0]))")
+    lines += _auth_c_lines()
     return "\n".join(lines) + "\n"
 
 

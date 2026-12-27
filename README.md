@@ -132,7 +132,7 @@ The proxy advertises the service UUID `7e4c2a10-8b31-4f9d-a600-000000000000`. Ch
 | --- | --- | --- |
 | Core | `000000000001`, `000000000002` | Protocol capabilities and release version |
 | Radio | `000000000010`, `000000000011` | Radio configuration and TX power |
-| Discovery | `000000000020` | Discovered targets |
+| Discovery | `000000000020`, `000000000021` | Discovered targets, and the challenge of a protected target |
 | DFU transport | `000000000030` to `000000000032` | Commands, firmware data, and session status |
 | File management | `000000000040` to `000000000043` | File commands, upload data, status, and storage capacity |
 

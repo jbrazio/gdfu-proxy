@@ -7,47 +7,59 @@ void gdfu_proxy_init(gdfu_proxy_state_t *state) {
     state->phase = GDFU_PROXY_IDLE;
 }
 
-void gdfu_proxy_on_beacon(gdfu_proxy_state_t *state, uint32_t target_id, uint8_t profile, uint8_t board,
-                          uint8_t caps, int8_t rssi, uint32_t now_ms) {
+void gdfu_proxy_on_beacon(gdfu_proxy_state_t *state, uint32_t target_id, uint8_t profile,
+                          const uint8_t *payload, size_t length, int8_t rssi, uint32_t now_ms) {
     if (target_id == 0u)
         return;
 
-    /* update existing */
-    for (size_t i = 0; i < state->beacon_count; ++i) {
-        if (state->beacons[i].target_id == target_id) {
-            state->beacons[i].profile = profile;
-            state->beacons[i].board = board;
-            state->beacons[i].caps = caps;
-            state->beacons[i].rssi = rssi;
-            state->beacons[i].last_seen_ms = now_ms;
-            return;
+    size_t slot = 0;
+    while (slot < state->beacon_count && state->beacons[slot].target_id != target_id)
+        ++slot;
+    if (slot == GDFU_PROXY_DISCOVERY_CAPACITY) { /* full: evict oldest */
+        slot = 0;
+        for (size_t i = 1; i < state->beacon_count; ++i) {
+            if (state->beacons[i].last_seen_ms < state->beacons[slot].last_seen_ms)
+                slot = i;
         }
+    } else if (slot == state->beacon_count) {
+        state->beacon_count++;
     }
 
-    if (state->beacon_count < GDFU_PROXY_DISCOVERY_CAPACITY) {
-        size_t idx = state->beacon_count++;
-        state->beacons[idx].target_id = target_id;
-        state->beacons[idx].profile = profile;
-        state->beacons[idx].board = board;
-        state->beacons[idx].caps = caps;
-        state->beacons[idx].rssi = rssi;
-        state->beacons[idx].last_seen_ms = now_ms;
+    gdfu_proxy_beacon_t *beacon = &state->beacons[slot];
+    memset(beacon, 0, sizeof(*beacon)); /* an evicted or cleared challenge must not stay */
+    beacon->target_id = target_id;
+    beacon->profile = profile;
+    beacon->board = length > 0u ? payload[0] : 0u;
+    beacon->caps = length > 1u ? payload[1] : 0u;
+    beacon->rssi = rssi;
+    beacon->last_seen_ms = now_ms;
+    if (length >= GDFU_AUTH_BEACON_SIZE && (beacon->caps & GDFU_CAP_AUTH) != 0u) {
+        memcpy(beacon->challenge, &payload[2], sizeof(beacon->challenge));
+        memcpy(beacon->fingerprint, &payload[18], sizeof(beacon->fingerprint));
+    }
+}
+
+void gdfu_proxy_target_auth(const gdfu_proxy_state_t *state, uint32_t now_ms,
+                            uint8_t out[GDFU_TARGET_AUTH_SIZE]) {
+    memset(out, 0, GDFU_TARGET_AUTH_SIZE);
+    const uint32_t target = state->selected_target;
+    if (target == 0u)
+        return;
+    for (size_t i = 0; i < state->beacon_count; ++i) {
+        const gdfu_proxy_beacon_t *beacon = &state->beacons[i];
+        if (beacon->target_id != target)
+            continue;
+        if ((now_ms - beacon->last_seen_ms) > GDFU_PROXY_DISCOVERY_TTL_MS)
+            return;
+        out[0] = (uint8_t)(target >> 24);
+        out[1] = (uint8_t)(target >> 16);
+        out[2] = (uint8_t)(target >> 8);
+        out[3] = (uint8_t)target;
+        out[4] = beacon->caps;
+        memcpy(&out[5], beacon->challenge, sizeof(beacon->challenge));
+        memcpy(&out[21], beacon->fingerprint, sizeof(beacon->fingerprint));
         return;
     }
-
-    /* full: evict oldest */
-    size_t oldest = 0;
-    for (size_t i = 1; i < state->beacon_count; ++i) {
-        if (state->beacons[i].last_seen_ms < state->beacons[oldest].last_seen_ms) {
-            oldest = i;
-        }
-    }
-    state->beacons[oldest].target_id = target_id;
-    state->beacons[oldest].profile = profile;
-    state->beacons[oldest].board = board;
-    state->beacons[oldest].caps = caps;
-    state->beacons[oldest].rssi = rssi;
-    state->beacons[oldest].last_seen_ms = now_ms;
 }
 
 uint8_t gdfu_proxy_target_caps(const gdfu_proxy_state_t *state) {

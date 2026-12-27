@@ -14,6 +14,8 @@ CRC = struct.Struct(">I")
 MAX_PAYLOAD = 192
 FLAG_MORE = 0x01  # DATA in a fast-link session: another DATA frame follows
 CAP_FAST_LINK = 0x01  # BEACON byte 1, SET_TX_POWER byte 1, its ACK payload byte 0
+CAP_AUTH = 0x02  # BEACON byte 1: the target holds a device key
+NACK_AUTH = 16  # authentication required or failed
 
 
 class FrameError(ValueError):
@@ -162,3 +164,10 @@ class TransferState:
         self._last_sequence = event.sequence
         self._last_offset = event.offset
         return ReceiveResult(self.confirmed_offset, False)
+
+def parse_beacon(payload: bytes) -> tuple[int, int, bytes, bytes]:
+    """Returns (board, caps, challenge, fingerprint); fields the target did not send are zero."""
+    board, caps = payload[:2].ljust(2, b"\0")
+    if len(payload) < 22 or not caps & CAP_AUTH:
+        return board, caps, bytes(16), bytes(4)
+    return board, caps, payload[2:18], payload[18:22]

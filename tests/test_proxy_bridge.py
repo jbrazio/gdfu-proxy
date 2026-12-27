@@ -31,6 +31,16 @@ class ProxyBridgeTests(unittest.TestCase):
         proxy.confirm_rf_ack(length=len(b"chunk1"))
         self.assertTrue(proxy.write_data(b"chunk3"))  # Now has space
 
+    def test_confirmed_bytes_count_sealed_chunks_with_their_tags(self) -> None:
+        """Catches the proxy subtracting the 8-byte tags: apps convert confirmed_bytes themselves."""
+        proxy = ProxyBridge()
+        proxy.select_target(0x01020304)
+        proxy.start_session(session_id=1)
+        for length in (14 + 8, 184 + 8):
+            self.assertTrue(proxy.write_data(bytes(length)))
+            proxy.confirm_rf_ack(length)
+        self.assertEqual((proxy.accepted_bytes, proxy.confirmed_bytes), (214, 214))
+
     def test_ble_disconnect_aborts_active_rf_session(self) -> None:
         """Catches zombie RF transfer continuing after app disconnects."""
         proxy = ProxyBridge()
