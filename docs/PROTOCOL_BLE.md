@@ -147,4 +147,8 @@ After `REBOOT_TO_APP` the Companion Bootloader closes the link itself. A client 
 
 ## Security
 
-The BLE link is unauthenticated: any client in range can connect and drive the proxy. A target with a device key accepts an update only from an app that has the same key. The proxy has no key and checks no tags. CRCs and random IDs give integrity and isolation only — see the trust boundary in [GDFU RF protocol](https://github.com/jbrazio/gdfu-bootloader/blob/master/docs/PROTOCOL_DFU_GFSK.md).
+The BLE link is unauthenticated: any client in range can connect and drive the proxy. A target with a device key accepts an update only from an app that has the same key. The proxy has no key and checks no tags.
+
+The device key does not protect the packages stored on an ESP32 proxy. Anyone in Bluetooth range can replace a stored package with another valid one, and an owner who copies it to the phone and installs it sends that firmware with a valid key.
+
+CRCs and random IDs give integrity and isolation only — see the trust boundary in [GDFU RF protocol](https://github.com/jbrazio/gdfu-bootloader/blob/master/docs/PROTOCOL_DFU_GFSK.md).
