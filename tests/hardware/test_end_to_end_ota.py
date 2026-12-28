@@ -1,3 +1,11 @@
+"""End-to-end update of one target through a proxy.
+
+    python3 tests/hardware/test_end_to_end_ota.py [<proxy-mac>]
+
+WARNING: this replaces the target's application with a 16-byte dummy image that does not run.
+Use only a target with SWD or an easy double reset, or you cannot get it back into update mode.
+"""
+
 import struct
 import sys
 import time
@@ -5,7 +13,7 @@ from contextlib import closing
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-from gatt_protocol import DATA_UUID, DISCOVERY_UUID, STATUS_UUID  # noqa: E402
+from gatt_protocol import DATA_UUID, DISCOVERY_UUID, STATUS_UUID, select_live_target  # noqa: E402
 from gatttool_link import AsyncGatt, crc16_nordic, find_proxy_mac  # noqa: E402
 
 mac = sys.argv[1] if len(sys.argv) > 1 else find_proxy_mac()
@@ -15,12 +23,13 @@ with closing(AsyncGatt(mac)) as proxy:
     proxy.connect()
 
     print("[2] Reading Discovery...")
-    discovery = proxy.read(DISCOVERY_UUID)
-    if not discovery or discovery[0] == 0:
+    target = select_live_target(proxy.read(DISCOVERY_UUID))
+    if not target:
         print("Waiting 2s for fresh beacon...")
         time.sleep(2)
-        discovery = proxy.read(DISCOVERY_UUID)
-    target = discovery[1:5]
+        target = select_live_target(proxy.read(DISCOVERY_UUID))
+    if not target:
+        raise SystemExit("FAIL: the proxy lists no live target; put the target in update mode")
     print(f"Discovered target ID: 0x{target.hex()}")
 
     print(f"[3] Selecting target 0x{target.hex()}...")
