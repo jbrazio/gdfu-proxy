@@ -129,6 +129,16 @@ class ProxySessionTests(unittest.TestCase):
                             str(source), str(root / "src/gdfu_proxy_state.c"), "-o", str(binary)], check=True)
             subprocess.run([str(binary)], check=True)
 
+    def test_burst_gap_of_the_sx1262_driver_on_host(self) -> None:
+        """Catches frames of a burst that come too close together for a target that restarts its receiver."""
+        root = Path(__file__).parents[1]
+        with tempfile.TemporaryDirectory() as output:
+            binary = Path(output) / "sx1262-burst-gap-test"
+            subprocess.run(["c++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", str(root / "tests/arduino_stubs"),
+                            "-I", str(root / "src"), str(root / "tests/test_sx1262_burst_gap.cpp"),
+                            str(root / "src/sx1262.cpp"), "-o", str(binary)], check=True)
+            subprocess.run([str(binary)], check=True)
+
     def test_oled_schedule_rules_run_on_host(self) -> None:
         """OLED scheduling must stay bounded during streaming."""
         root = Path(__file__).parents[1]
