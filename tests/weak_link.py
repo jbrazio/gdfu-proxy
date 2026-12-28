@@ -89,7 +89,9 @@ class Target:
             if (outage.start is None and frame.packet_type == outage.kind
                     and frame.offset * 100 >= outage.percent * self.size):
                 outage.start = now
-        if now < self.busy_until or any(outage.loses(now, "rx") for outage in self.outages):
+        if now < self.busy_until:  # erases flash, or sends its own reply
+            return []
+        if any(outage.loses(now, "rx") for outage in self.outages):
             self.lost += 1
             return []
         self.heard += 1
@@ -101,6 +103,7 @@ class Target:
             self.lost += 1
             return []
         kind, offset, payload, fast = reply
+        self.busy_until = ready + (8 if fast else 13)
         return [(ready, Frame(kind, frame.profile, TARGET_ID, frame.session_id, frame.sequence, offset, payload), fast)]
 
     def _handle(self, now: float, frame: Frame) -> tuple[PacketType, int, bytes, bool] | None:

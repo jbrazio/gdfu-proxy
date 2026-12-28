@@ -44,7 +44,7 @@ static int fake_read_received(size_t *len) {
 static constexpr size_t MAX_QUEUE_CHUNKS = 8, MAX_RF_FRAME = GDFU_MAX_FRAME_SIZE;
 static constexpr uint8_t ERROR_NONE = 0, ERROR_RADIO = 13, STATUS_ERROR = 4, STATUS_BUSY = 2, STATUS_STREAMING = 3;
 enum RfOpKind { RF_OP_NONE, RF_OP_DATA, RF_OP_CONTROL };
-enum RfOpStage { RF_STAGE_TX, RF_STAGE_ACK, RF_STAGE_RETRY };
+enum RfOpStage { RF_STAGE_TX, RF_STAGE_ACK };
 enum CmdState { CMD_NONE };
 static RfOpKind rfOpKind = RF_OP_NONE;
 static RfOpStage rfOpStage = RF_STAGE_TX;
@@ -53,7 +53,7 @@ static uint8_t rfOpFrame[GDFU_MAX_FRAME_SIZE], rfOpPayload[GDFU_MAX_PAYLOAD];
 static size_t rfOpFrameLen = 0;
 static uint8_t rfOpType = 0, rfOpMaxRetries = 1, rfOpAttempt = 0, rfOpFlags = 0, rfAckCaps = 0;
 static uint16_t rfOpPayloadLen = 0;
-static uint32_t rfOpTimeoutMs = 0, rfOpStageDeadline = 0, rfOpRetryDelayUntil = 0, rfOpSeq = 0, rfOpOffset = 0;
+static uint32_t rfOpTimeoutMs = 0, rfOpStageDeadline = 0, rfOpSeq = 0, rfOpOffset = 0;
 static bool rxActive = false, oledDirty = false, fastLink = true, radioReady = true;
 static bool rfDataDonePending = false, rfDataDoneOk = false, rfDoneOk = false;
 static uint8_t rfDoneCmd = 0, active_profile = GDFU_PROFILE_ID_433;
@@ -143,23 +143,26 @@ int main() {
     assert(rfOpKind == RF_OP_NONE && dataTx == 0);
     assert(radio_send_count == sends_before_empty);
 
-    // Issue #56: a target that never answers START gets all five transmissions.
+    // Issues #56 and #66: a target that never answers START gets all 60 transmissions,
+    // the session does not expire meanwhile, and the screen counts one error.
     gdfu_proxy_init(&proxy_state);
     gdfu_proxy_on_beacon(&proxy_state, 1, GDFU_PROFILE_ID_433, nullptr, 0, -50, now_ms);
     assert(gdfu_proxy_select_target(&proxy_state, 1, now_ms));
     assert(gdfu_proxy_start_session(&proxy_state, 7, now_ms));
     rfOpKind = RF_OP_CONTROL; rfOpType = GDFU_PKT_START; rfOpFlags = 0;
-    rfOpAttempt = 1; rfOpMaxRetries = GDFU_MAX_RETRIES; rfDoneCmd = 0;
+    rfOpAttempt = 1; rfOpMaxRetries = GDFU_START_MAX_TX; rfDoneCmd = 0;
+    rfOpTimeoutMs = GDFU_START_ACK_TIMEOUT_MS; errorCount = 0;
     unsigned transmissions = 0;
+    assert(rfOpArm());
     while (rfOpKind != RF_OP_NONE) {
-        assert(rfOpArm());
         ++transmissions;
-        now_ms += 15050; // time on air plus the 15 s ACK window
+        assert(errorCount == 0);
+        assert(rfOpTimeoutMs == (transmissions == 60 ? 15000u : 1000u));
+        now_ms += rfOpTimeoutMs + 50; // time on air plus the ACK window
         assert(!gdfu_proxy_session_expired(&proxy_state, now_ms));
         rfOpFailAttempt();
-        now_ms += 200; // retry backoff
     }
-    assert(transmissions == GDFU_MAX_RETRIES);
+    assert(transmissions == 60 && errorCount == 1);
     assert(rfDoneCmd == GDFU_PKT_START && !rfDoneOk);
     assert(proxy_state.session_id == 7 && proxy_state.last_error == ERROR_NONE);
 
@@ -172,7 +175,7 @@ int main() {
     const AirFrame strays[] = {{RADIO_STATUS_OK, true, beacon}, {RADIO_STATUS_OK, false, {}}, {RADIO_STATUS_CRC, false, {}}};
     for (const AirFrame &stray : strays) {
         rfOpKind = RF_OP_CONTROL; rfOpType = GDFU_PKT_START; rfOpSeq = ack.sequence = 0;
-        rfOpAttempt = 1; rfOpTimeoutMs = 15000; rfDoneOk = false;
+        rfOpAttempt = 1; rfOpTimeoutMs = 15000; rfDoneOk = false; // the last window
         assert(rfOpArm());
         serviceRfOps(); // TX done, ACK window opens
         assert(rfOpStage == RF_STAGE_ACK);
@@ -194,6 +197,6 @@ int main() {
         start_receive_status = 1;
         serviceRfOps();
         start_receive_status = 0;
-        assert(rfOpStage == RF_STAGE_RETRY && rfOpAttempt == 2);
+        assert(rfOpStage == RF_STAGE_TX && rfOpAttempt > 1);
     }
 }
