@@ -18,6 +18,23 @@ def extract(firmware: str, name: str) -> str:
         end += 1
     return firmware[start:end]
 
+def relay_code(firmware: str) -> str:
+    """Returns the firmware code of the relay path, from the BLE writes to the radio calls."""
+    between = lambda start, end: firmware[firmware.index(start):firmware.index(end)]
+    names = ["void writeU32(uint8_t *dst, uint32_t value)", "uint32_t readU32(const uint8_t *src)",
+             "void publishStatus(uint8_t state)", "void cancelRfOperation()", "void clearTransfer()",
+             "static bool tryDecode(const uint8_t *buf, size_t avail, gdfu_frame_t *out)",
+             "bool decodeAirFrame(const uint8_t *fifo, size_t len, gdfu_frame_t *out)",
+             "static bool rfOpArm()", """bool sendGdfuFrame(uint8_t type, const uint8_t *payload, uint16_t length, uint32_t timeout_ms,
+                   uint8_t max_retries)""", "static bool sendAppAbort()",
+             "static void abortSessionOverRf(uint8_t error)", "static bool loadBurstFrame()",
+             "static bool startDataBurst()", "void rfOpFinish(bool ok)", "bool rfOpStartAckStage()",
+             "void rfOpFailAttempt()", "void serviceRfOps()", "void serviceRadioQueue()"]
+    return "\n".join([between("constexpr uint8_t STATUS_IDLE", "Preferences radioPreferences;"),
+                      *(extract(firmware, name) for name in names),
+                      between("class DataCallbacks", "// reinitRadio() resets the SX1262"),
+                      extract(firmware, "void loop()")])
+
 class ProxySessionTests(unittest.TestCase):
     def test_session_and_discovery_rules_run_on_host(self) -> None:
         """Catches proxy session rules diverging from PROTOCOL_DFU_GFSK.md before flashing."""
@@ -63,21 +80,7 @@ class ProxySessionTests(unittest.TestCase):
         """Catches the proxy changing, resending or reordering a sealed payload, or mishandling NACK 16."""
         root = Path(__file__).parents[1]
         firmware = (root / "src/main.cpp").read_text()
-        between = lambda start, end: firmware[firmware.index(start):firmware.index(end)]
-        names = ["void writeU32(uint8_t *dst, uint32_t value)", "uint32_t readU32(const uint8_t *src)",
-                 "void publishStatus(uint8_t state)", "void cancelRfOperation()", "void clearTransfer()",
-                 "static bool tryDecode(const uint8_t *buf, size_t avail, gdfu_frame_t *out)",
-                 "bool decodeAirFrame(const uint8_t *fifo, size_t len, gdfu_frame_t *out)",
-                 "static bool rfOpArm()", """bool sendGdfuFrame(uint8_t type, const uint8_t *payload, uint16_t length, uint32_t timeout_ms,
-                   uint8_t max_retries)""", "static bool sendAppAbort()",
-                 "static void abortSessionOverRf(uint8_t error)", "static bool loadBurstFrame()",
-                 "static bool startDataBurst()", "void rfOpFinish(bool ok)", "bool rfOpStartAckStage()",
-                 "void rfOpFailAttempt()", "void serviceRfOps()", "void serviceRadioQueue()"]
-        code = [between("constexpr uint8_t STATUS_IDLE", "Preferences radioPreferences;"),
-                *(extract(firmware, name) for name in names),
-                between("class DataCallbacks", "// reinitRadio() resets the SX1262"),
-                extract(firmware, "void loop()")]
-        harness = (root / "tests/relay_harness.cpp").read_text().replace("// FIRMWARE_CODE", "\n".join(code))
+        harness = (root / "tests/relay_harness.cpp").read_text().replace("// FIRMWARE_CODE", relay_code(firmware))
         with tempfile.TemporaryDirectory() as output:
             source = Path(output) / "harness.cpp"
             source.write_text(harness)
