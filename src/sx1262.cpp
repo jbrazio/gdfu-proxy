@@ -104,7 +104,14 @@ int setStandbyRc() {
     return writeCommand(command, sizeof(command));
 }
 
-uint32_t lastRxUs = 0; // when the last frame was read
+uint32_t lastRxUs = 0;    // when the last frame was read
+uint32_t txDueUs = 0;     // calculated end of the frame on air
+uint32_t lastTxEndUs = 0; // the same for the last complete frame
+
+// Preamble 4, sync word 2, length 1, payload and CRC 2 bytes.
+constexpr uint32_t airtimeUs(size_t length) {
+    return static_cast<uint32_t>(4 + 2 + 1 + length + 2) * 8u * 1000000u / GDFU_BITRATE_BPS;
+}
 
 int setPacketParams(uint8_t payload_len) {
     const uint8_t packet[] = {
@@ -272,9 +279,14 @@ int sx1262_send_start_ex(const uint8_t *buf, size_t length, bool fast) {
     // GDFU_FAST_TURNAROUND_US from the end of the frame being answered.
     while (fast && micros() - lastRxUs < GDFU_FAST_TURNAROUND_US) {
     }
+    // loop() sees TX_DONE up to 1 ms late, so count from the calculated end. The
+    // radio's start-up delay is the same for both frames and cancels out.
+    while (fast && micros() - lastTxEndUs < GDFU_BURST_GAP_US) {
+    }
     const uint8_t command[] = {OP_SET_TX, 0x00, 0x00, 0x00};
     if (writeCommand(command, sizeof(command)) != SX1262_OK)
         return SX1262_ERR_SPI;
+    txDueUs = micros() + airtimeUs(length);
     return SX1262_OK;
 }
 
@@ -285,6 +297,7 @@ int sx1262_send_poll(void) {
     if (getIrq(&irq) != SX1262_OK)
         return SX1262_ERR_SPI;
     if (irq & IRQ_TX_DONE) {
+        lastTxEndUs = txDueUs;
         clearIrq(IRQ_ALL);
         setStandby();
         return SX1262_OK;

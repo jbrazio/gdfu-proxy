@@ -25,6 +25,9 @@
 // authenticated updates. The app seals them; the proxy only relays.
 #define GDFU_CAP_AUTH 0x02u
 #define GDFU_FAST_TURNAROUND_US 3000u
+// Shortest time on air between two frames of a burst. The protocol asks for 1 ms;
+// a target that restarts its receiver misses the next frame below 0.6 ms.
+#define GDFU_BURST_GAP_US 1300u
 #define GDFU_WINDOW_FRAMES 4u
 #define GDFU_CONTROL_TIMEOUT_MS 10000u
 #define GDFU_FINISH_ACK_TIMEOUT_MS 2000u

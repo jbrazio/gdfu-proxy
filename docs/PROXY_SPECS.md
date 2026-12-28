@@ -46,7 +46,7 @@ With a target on older firmware the RF side is stop-and-wait: one frame is in fl
 
 ### Fast link
 
-SX1262 proxies only. The beacon tells the proxy whether a target supports the fast link. If it does, `SET_TX_POWER` carries a second byte that offers it, and the target's ACK says whether it agreed. For the rest of that session the proxy skips the 5 ms TCXO restart before each transmission, so it answers 3 ms after a frame instead of about 8 ms, and it sends `DATA` in bursts. Its TCXO now stays on outside sleep in every case, so it is ready to receive sooner even with older targets. With any other target, and on SX1276 boards, the link works as before. The bootloader's `docs/PROTOCOL_DFU_GFSK.md` has the full rules.
+SX1262 proxies only. The beacon tells the proxy whether a target supports the fast link. If it does, `SET_TX_POWER` carries a second byte that offers it, and the target's ACK says whether it agreed. For the rest of that session the proxy skips the 5 ms TCXO restart before each transmission, so it answers 3 ms after a frame instead of about 8 ms, and it sends `DATA` in bursts. Two frames of a burst are at least 1.3 ms apart on air (`GDFU_BURST_GAP_US`), because a target needs time to restart its receiver. The protocol minimum is 1 ms. Its TCXO now stays on outside sleep in every case, so it is ready to receive sooner even with older targets. With any other target, and on SX1276 boards, the link works as before. The bootloader's `docs/PROTOCOL_DFU_GFSK.md` has the full rules.
 
 ## Command chain and transfer control
 
