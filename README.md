@@ -13,7 +13,7 @@ GDFU app → Bluetooth → ESP32 proxy → Radio link → Target
 - **A. Use a standalone proxy.** Follow this guide to install GDFU Proxy on a separate ESP32 radio board. This option can store firmware packages on the board.
 - **B. Use your personal radio.** Install the special [GDFU Companion Bootloader](https://github.com/jbrazio/gdfu-bootloader/blob/dev/README.md#companion-bootloader) on a compatible personal radio. Start it in companion DFU mode to use it as the proxy. A normal reset starts its installed firmware. It does not store packages, so the app sends each package from the phone or computer.
 
-The Heltec T114 is hardware-tested for option B. See the [Companion Bootloader board list](https://github.com/jbrazio/gdfu-bootloader/blob/dev/README.md#companion-bootloader) for build-tested boards and installation instructions. One companion image supports the 433, 868 and 915 MHz profiles, but the radio hardware and antenna must support the selected band.
+See the [Companion Bootloader board list](https://github.com/jbrazio/gdfu-bootloader/blob/dev/README.md#companion-bootloader) for hardware-tested boards and installation instructions. One companion image supports the 433, 868 and 915 MHz profiles, but the radio hardware and antenna must support the selected band.
 
 With either option, the target still needs its own GDFU target bootloader. Installing software only on the proxy does not prepare the target.
 
