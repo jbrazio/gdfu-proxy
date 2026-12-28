@@ -67,9 +67,9 @@ One command chain runs at a time. A `COMMAND` write while a chain is active answ
 | RF frame | ACK window per attempt | Maximum transmissions |
 |---|---|---|
 | `START` | 1 s, and 15 s after the last one, because the target erases flash before it acknowledges | 60, about 75 s in total, then error 13 |
-| `SET_TX_POWER` | 10 s | 5, but the session timeout stops it at 3 |
+| `SET_TX_POWER` | 1 s | 25, about 25 s in total, then error 13 |
 | `DATA` | 100 ms | 40 without progress, about 5 s, then error 13. The proxy keeps the chunks and starts again |
-| `FINISH` | 2 s | 5 |
+| `FINISH` | 1 s | 10, about 10 s in total, then error 13. The session stays open, so the client can send `FINISH_DFU` again |
 | `ABORT` from the client | 0.8 s | 5, so the proxy reports `IDLE` within about 4 s |
 
 A `NACK` ends a control command at once, with no more attempts, and its code goes in `last_error`. A session with no `ACK` from the target for 30 s ends with error 4. Each `START` retry restarts this timeout.
