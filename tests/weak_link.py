@@ -4,13 +4,12 @@ The same model runs in two places:
 - on the host against the real loop() of src/main.cpp (tests/test_weak_link.py);
 - on the bench: this file drives a second SX1262 board over a serial port and the proxy over BLE.
 
-    python3 tests/weak_link.py /dev/ttyUSB0 AA:BB:CC:DD:EE:FF --outage DATA@50:21 --app new
+    python3 tests/weak_link.py /dev/ttyUSB0 AA:BB:CC:DD:EE:FF --outage DATA@50:21 --app resume
 
 An outage is TYPE@PERCENT:SECONDS[:rx|:tx]. It starts with the first TYPE frame sent at or after
 PERCENT of the image. For SECONDS the target loses every frame (rx), every reply (tx), or both.
 
-The serial board needs a firmware that takes `T <hex>` or `F <hex>` lines (send with old or fast
-timing), returns to receive, and prints `R <us> <rssi> <hex>` for each received frame.
+The serial board runs tests/hardware/modem/modem.cpp (`pio run -e bench_modem -t upload`).
 The model checks no tags: with --key it only follows the clock and size rules of a protected target.
 """
 
@@ -32,12 +31,11 @@ CHALLENGE_LIFETIME_MS = 60000
 FINISH_ACK_WINDOW_MS = 12000
 ERASE_MS_PER_PAGE = 85
 NACK_SESSION, NACK_SEQUENCE, NACK_BUSY = 4, 6, 14
-# Seconds the app waits for each step, gdfu lib/dfu.ts. "new" and "resume" are proposals of issue #66.
-# With "resume" the app does not stop at error 13 during a transfer: the proxy keeps the chunks and
+# Seconds the app waits for each step, gdfu lib/dfu.ts. "resume" is the change
+# that issue #66 asks for: the app does not stop at error 13 during a transfer: the proxy keeps the chunks and
 # starts again. After error 13 on FINISH it sends FINISH_DFU again.
-LONG_WAITS = {"START": 110, "INIT": 30, "DATA": 30, "FINISH": 30}
 APP_WAITS = {"released": {"START": 25, "INIT": 5, "DATA": 6, "FINISH": 15},
-             "new": LONG_WAITS, "resume": LONG_WAITS | {"resume": True}}
+             "resume": {"START": 110, "INIT": 30, "DATA": 30, "FINISH": 30}}
 INIT_BYTES = 14
 TAG_BYTES = 8
 STATUS_IDLE, STATUS_STREAMING, STATUS_ERROR = 1, 3, 4
@@ -219,7 +217,7 @@ class App:
         if late or self.result is not None:
             return late
         state, confirmed, error = value[0], int.from_bytes(value[5:9], "big"), value[9]
-        if state == STATUS_ERROR and error == ERROR_RADIO and self.step != "START" and self.waits.get("resume"):
+        if state == STATUS_ERROR and error == ERROR_RADIO and self.step != "START" and self.waits is APP_WAITS["resume"]:
             return [("C", b"\x05")] if self.step == "FINISH" else []
         if state == STATUS_ERROR:
             return self._fail(f"proxy error {error}")

@@ -22,6 +22,8 @@ from gatt_protocol import (
 
 CHUNK_SIZE = 192
 MAX_QUEUE_CHUNKS = 8
+ERROR_RADIO = 13
+TRANSFER_WAIT_S = 30.0  # the target keeps a silent session for 30 s
 
 
 def crc16_nordic(data: bytes) -> int:
@@ -169,6 +171,34 @@ async def wait_proxy_idle(gatt: BleakGatt, timeout: float = 45.0) -> bool:
     return bool(status and status[0] == 1)
 
 
+async def wait_confirmed(gatt: BleakGatt, above: int, timeout: float = TRANSFER_WAIT_S):
+    """Next STATUS with more than `above` confirmed bytes, or None after `timeout`.
+
+    Error 13 is not final during a transfer: the proxy keeps the chunks and sends them again."""
+    deadline = time.monotonic() + timeout
+    while (left := deadline - time.monotonic()) > 0:
+        status = parse_status(await gatt.read_notification(min(3.0, left)) or await gatt.read(STATUS_UUID))
+        if status and status[2] > above:
+            return status
+        if status and status[0] == 4 and status[3] != ERROR_RADIO:
+            raise SystemExit(f"ERROR: proxy error code {status[3]}")
+    return None
+
+async def finish(gatt: BleakGatt, timeout: float = TRANSFER_WAIT_S) -> None:
+    """Sends FINISH_DFU and waits for IDLE. After error 13 it sends the command again: the target
+    acknowledges a repeated FINISH."""
+    await gatt.write(COMMAND_UUID, b"\x05", response=True)
+    deadline = time.monotonic() + timeout
+    while (left := deadline - time.monotonic()) > 0:
+        status = parse_status(await gatt.read_notification(min(1.0, left)) or b"")
+        if status and status[0] == 1 and status[3] == 0:
+            return
+        if status and status[0] == 4:
+            if status[3] != ERROR_RADIO:
+                raise SystemExit(f"ERROR: postvalidation failed (proxy error {status[3]})")
+            await gatt.write(COMMAND_UUID, b"\x05", response=True)
+    raise SystemExit(f"ERROR: FINISH not acknowledged within {timeout:.0f} s")
+
 async def main() -> None:
     try:
         from bleak import BleakClient, BleakScanner
@@ -242,13 +272,7 @@ async def main() -> None:
 
         print(f"[4] Sending INIT packet ({len(init_data)} B)...")
         await gatt.write(DATA_UUID, init_data, response=True)
-        init_acked = False
-        for _ in range(5):
-            status = parse_status(await gatt.read_notification(1.0) or b"")
-            if status and status[2] >= len(init_data):
-                init_acked = True
-                break
-        if not init_acked:
+        if not await wait_confirmed(gatt, len(init_data) - 1):
             raise SystemExit("ERROR: INIT packet not acknowledged")
 
         # One proxy RF frame carries one BLE write. Refuse a default 20-byte
@@ -262,12 +286,10 @@ async def main() -> None:
             await gatt.write(DATA_UUID, chunks[sent_chunks], response=False)
             sent_chunks += 1
         while confirmed_bytes < total_bytes:
-            status = parse_status(await gatt.read_notification(3.0) or await gatt.read(STATUS_UUID))
+            status = await wait_confirmed(gatt, len(init_data) + confirmed_bytes)
             if not status:
-                continue
-            if status[0] == 4:
-                raise SystemExit(f"ERROR: proxy error code {status[3]}")
-            confirmed_bytes = max(0, status[2] - len(init_data))
+                raise SystemExit(f"ERROR: no progress for {TRANSFER_WAIT_S:.0f} s")
+            confirmed_bytes = status[2] - len(init_data)
             confirmed_chunks = confirmed_bytes // chunk_size
             if confirmed_chunks >= last_print + 25 or confirmed_bytes >= total_bytes:
                 last_print = (confirmed_chunks // 25) * 25
@@ -279,18 +301,10 @@ async def main() -> None:
 
         if limit_chunks == 0 or total_bytes == app_size:
             print("[6] Sending FINISH_DFU command...")
-            await gatt.write(COMMAND_UUID, b"\x05", response=True)
             # Postvalidation (CRC16 + bank activation) runs on the target and
             # can still fail for up to ~10 s; confirm IDLE before declaring success.
-            for _ in range(15):
-                status = parse_status(await gatt.read_notification(1.0) or b"")
-                if status and status[0] == 1 and status[3] == 0:
-                    print("=== FIRMWARE FLASH PROCESS COMPLETED SUCCESSFULLY! ===")
-                    break
-                if status and status[0] == 4:
-                    raise SystemExit(f"ERROR: postvalidation failed (proxy error {status[3]})")
-            else:
-                raise SystemExit("ERROR: FINISH not acknowledged within 15 s")
+            await finish(gatt)
+            print("=== FIRMWARE FLASH PROCESS COMPLETED SUCCESSFULLY! ===")
         else:
             await gatt.write(COMMAND_UUID, b"\x03", response=True)
             print(f"[Test mode] {total_bytes} bytes flashed and verified on RF.")

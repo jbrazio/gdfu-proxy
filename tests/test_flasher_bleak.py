@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
 
-from flasher_async import BleakGatt, find_proxy_device, start_dfu_command  # noqa: E402
+from flasher_async import BleakGatt, find_proxy_device, finish, start_dfu_command, wait_confirmed  # noqa: E402
 
 
 class FakeDevice:
@@ -256,6 +256,35 @@ class FlasherBleakTests(unittest.IsolatedAsyncioTestCase):
 
         await gatt.close()
         self.assertFalse(gatt.client.connected)
+
+    async def test_transfer_continues_after_error_13(self) -> None:
+        """Catches a stop at error 13: the proxy keeps the chunks and sends them again."""
+        def status(state: int, confirmed: int = 0, error: int = 0) -> bytes:
+            return bytes([state]) + bytes(4) + confirmed.to_bytes(4, "big") + bytes([error, 0])
+
+        class Quiet(FakeClient):
+            async def read_gatt_char(self, uuid: str) -> bytearray:
+                return bytearray(status(4, 14, 13))
+
+        gatt = BleakGatt(FakeDevice("GFSK DFU PROXY", "BB"), client_class=Quiet)
+        send = gatt.notifications.put_nowait
+        send(status(4, 14, 13))
+        send(status(3, 206, 13))
+        self.assertEqual((await wait_confirmed(gatt, 14))[2], 206)
+        self.assertIsNone(await wait_confirmed(gatt, 14, timeout=0.01))
+        send(status(4, 14, 4))
+        with self.assertRaisesRegex(SystemExit, "error code 4"):
+            await wait_confirmed(gatt, 14)
+
+        send(status(4, 206, 13))
+        send(status(1))
+        await finish(gatt)
+        self.assertEqual([data for _, data, _ in gatt.client.writes], [b"\x05", b"\x05"])
+        send(status(4, 206, 10))
+        with self.assertRaisesRegex(SystemExit, "error 10"):
+            await finish(gatt)
+        with self.assertRaisesRegex(SystemExit, "not acknowledged"):
+            await finish(gatt, timeout=0.01)
 
     async def test_notification_timeout_returns_none(self) -> None:
         gatt = BleakGatt(FakeDevice("GFSK DFU PROXY", "BB"), client_class=FakeClient)

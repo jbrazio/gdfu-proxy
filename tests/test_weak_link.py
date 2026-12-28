@@ -94,12 +94,12 @@ class WeakLinkTests(unittest.TestCase):
                 for key in (False, True):
                     with self.subTest(kind=kind, direction=direction, key=key):
                         kind_at, _, percent = kind.partition("@")
-                        app, target, _ = self.update(f"{kind_at}@{percent or 0}:3:{direction}", waits="new", key=key)
+                        app, target, _ = self.update(f"{kind_at}@{percent or 0}:3:{direction}", waits="resume", key=key)
                         self.assert_complete(app, target)
                         self.assertGreater(target.lost, 0)
 
     def test_lost_start_ack_does_not_erase_again(self) -> None:
-        app, target, log = self.update("START:10:tx", waits="new")
+        app, target, log = self.update("START:10:tx", waits="resume")
         self.assert_complete(app, target)
         self.assertGreater(sum(frame.packet_type.name == "START" for _, frame in log), 1)
 
@@ -115,7 +115,7 @@ class WeakLinkTests(unittest.TestCase):
         for key, late_reply in ((False, "ACK"), (True, "NACK")):
             with self.subTest(key=key):
                 target = Target([], key)
-                payload = App(IMAGE, APP_WAITS["new"], key).start_payload
+                payload = App(IMAGE, APP_WAITS["resume"], key).start_payload
                 start = Frame(PacketType.START, Profile.MHZ_433, TARGET_ID, 7, 0, 0, payload)
                 (ready, reply, _), = target.receive(0, start)
                 self.assertEqual(ready, 109 * 85)
