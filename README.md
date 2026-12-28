@@ -174,6 +174,9 @@ Replace `<version>` with the downloaded release version.
 
 Hardware acceptance tests are in `tests/hardware/`. Run them manually with a proxy and target connected, for example `python3 tests/hardware/test_end_to_end_ota.py`.
 
+To test a weak link, flash a second Heltec V3 as a scripted radio with `pio run -e bench_modem -t upload` and install `pyserial`.
+`python3 tests/weak_link.py <serial port> <proxy MAC> --outage DATA@50:21` then acts as a target that loses every frame for 21 s, halfway through the image.
+
 Run host-side unit tests without hardware:
 
 ```bash
