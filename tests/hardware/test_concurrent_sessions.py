@@ -15,144 +15,87 @@ Procedure:
   3. A completes its mini session cleanly (abort) and returns to IDLE.
 """
 
-import os
-import pty
-import re
-import select
 import struct
 import sys
 import time
+from contextlib import closing
+from pathlib import Path
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "scripts"))
-from gatttool_link import HCI_DEV  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+from gatt_protocol import DISCOVERY_UUID, STATUS_UUID, select_live_target  # noqa: E402
+from gatttool_link import ERROR, IDLE, STREAMING, AsyncGatt  # noqa: E402
 
-
-def open_gatttool(mac: str):
-    master, slave = pty.openpty()
-    pid = os.fork()
-    if pid == 0:
-        os.close(master)
-        os.dup2(slave, 0)
-        os.dup2(slave, 1)
-        os.dup2(slave, 2)
-        os.close(slave)
-        os.execvp("gatttool", ["gatttool", *(["-i", HCI_DEV] if HCI_DEV else []), "-b", mac, "-I"])
-    os.close(slave)
-    return master
-
-
-def pump(master: int, duration: float) -> str:
-    buf = ""
-    end = time.time() + duration
-    while time.time() < end:
-        ready, _, _ = select.select([master], [], [], 0.1)
-        if ready:
-            try:
-                buf += os.read(master, 4096).decode(errors="ignore")
-            except OSError:
-                break
-    return buf
-
-
-def send(master: int, command: str, wait: float = 2.0) -> str:
-    os.write(master, (command + "\n").encode())
-    return pump(master, wait)
-
-
-def read_handle(master: int, handle: str) -> str:
-    out = send(master, f"char-read-hnd {handle}")
-    clean = re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]|\r|\[K", "", out)
-    match = re.search(r"value/descriptor:\s*((?:[0-9A-Fa-f]{2}\s*)+)", clean)
-    return match.group(1).strip() if match else ""
-
-
-def discover_target(master: int, seconds: float = 8.0) -> str | None:
+def discover_target(proxy: AsyncGatt, seconds: float = 15.0) -> bytes | None:
     end = time.time() + seconds
     while time.time() < end:
-        raw = read_handle(master, "0x0030")
-        if raw.startswith("01"):
-            return "".join(raw.split()[1:5])
+        if target := select_live_target(proxy.read(DISCOVERY_UUID)):
+            return target
         time.sleep(0.5)
     return None
 
-
-def wait_state(master: int, prefix: str, timeout: float) -> bool:
-    end = time.time() + timeout
-    while time.time() < end:
-        status = read_handle(master, "0x0035")
-        if status.startswith(prefix):
-            return True
-        time.sleep(0.4)
-    return False
-
+def confirmed(status: bytes) -> int:
+    return int.from_bytes(status[5:9], "big")
 
 def main() -> int:
     if len(sys.argv) != 3:
         print("usage: test_concurrent_sessions.py <proxyA-mac> <proxyB-mac>")
         return 2
-    proxy_a, proxy_b = sys.argv[1:3]
 
     print("[1] Connecting both proxies…")
-    master_a = open_gatttool(proxy_a)
-    send(master_a, "connect", 10)
-    send(master_a, "mtu 247", 2)
-    send(master_a, "char-write-req 0x0036 0100", 2)
-    master_b = open_gatttool(proxy_b)
-    send(master_b, "connect", 10)
-    send(master_b, "mtu 247", 2)
+    with closing(AsyncGatt(sys.argv[1])) as proxy_a, closing(AsyncGatt(sys.argv[2])) as proxy_b:
+        proxy_a.connect()
+        proxy_b.connect()
 
-    print("[2] A discovers and selects the target…")
-    target = discover_target(master_a)
-    print("target:", target)
-    if not target:
-        print("FAIL: no target visible to proxy A")
-        return 1
-    send(master_a, "char-write-req 0x0033 03", 2)
-    time.sleep(1)
-    send(master_a, f"char-write-req 0x0033 01{target}", 2)
-    time.sleep(1)
-    if not wait_state(master_a, "01", 5):
-        print("FAIL: A could not select target")
-        return 1
+        print("[2] A discovers and selects the target…")
+        target = discover_target(proxy_a)
+        print("target:", target and target.hex())
+        if not target:
+            print("FAIL: no target visible to proxy A")
+            return 1
+        proxy_a.command(b"\x03")
+        proxy_a.wait_state(IDLE, 6)
+        proxy_a.command(b"\x01" + target)
+        if proxy_a.wait_state(IDLE, 5)[:1] != bytes([IDLE]):
+            print("FAIL: A could not select target")
+            return 1
 
-    print("[3] A streams a 30-chunk mini session…")
-    payload = struct.pack("<IIII", 4, 0, 0, 192 * 30).hex()
-    send(master_a, f"char-write-req 0x0033 02{payload}", 3)
-    if not wait_state(master_a, "03", 25):
-        print("FAIL: A did not reach STREAMING")
-        return 1
+        print("[3] A streams a 30-chunk mini session…")
+        start = b"\x02" + struct.pack("<IIII", 4, 0, 0, 192 * 30)
+        proxy_a.command(start)
+        if proxy_a.wait_state(STREAMING, 25)[:1] != bytes([STREAMING]):
+            print("FAIL: A did not reach STREAMING")
+            return 1
 
-    print("[4] B attempts concurrent SELECT + START against the same target…")
-    send(master_b, f"char-write-req 0x0033 01{target}", 2)
-    time.sleep(1)
-    status_b = read_handle(master_b, "0x0035")
-    print("B after select:", status_b)
-    send(master_b, f"char-write-req 0x0033 02{payload}", 3)
-    time.sleep(2)
-    status_b = read_handle(master_b, "0x0035")
-    print("B after start:", status_b)
+        print("[4] B attempts concurrent SELECT + START against the same target…")
+        proxy_b.command(b"\x01" + target)
+        time.sleep(0.5)
+        print("B after select:", proxy_b.read(STATUS_UUID).hex(" "))
+        proxy_b.command(start)
+        status_b = proxy_b.wait_state(ERROR, 5)
+        print("B after start:", status_b.hex(" "))
 
-    confirmed_before = int(read_handle(master_a, "0x0035").split()[5], 16)
-    time.sleep(3)
-    status_a = read_handle(master_a, "0x0035")
-    confirmed_after = int(status_a.split()[5], 16) if status_a else 0
+        confirmed_before = confirmed(proxy_a.read(STATUS_UUID))
+        time.sleep(3)
+        status_a = proxy_a.read(STATUS_UUID)
 
-    print("[5] A aborts and returns to IDLE…")
-    send(master_a, "char-write-req 0x0033 03", 2)
-    if not wait_state(master_a, "01", 10):
-        print("FAIL: A did not return to IDLE")
-        return 1
+        print("[5] Both abort, A returns to IDLE…")
+        proxy_b.command(b"\x03")  # first, or its START could open a session once A's is closed
+        proxy_b.wait_state(IDLE, 6)
+        proxy_a.command(b"\x03")
+        if proxy_a.wait_state(IDLE, 10)[:1] != bytes([IDLE]):
+            print("FAIL: A did not return to IDLE")
+            return 1
 
-    isolation_ok = status_a.startswith("01") or status_a.startswith("03")
-    print("A final:", status_a)
-    print(f"A confirmed advanced normally during B's interference: "
-          f"{confirmed_before} -> {confirmed_after} then abort -> IDLE")
-    if not isolation_ok:
-        print("FAIL: A's session was disturbed by B")
-        return 1
+        print("A during B's interference:", status_a.hex(" "))
+        print(f"A confirmed bytes: {confirmed_before} -> {confirmed(status_a)}, then abort -> IDLE")
+        if status_b[:1] == bytes([STREAMING]):
+            print("FAIL: the target accepted B during A's session")
+            return 1
+        if status_a[:1] not in (bytes([IDLE]), bytes([STREAMING])):
+            print("FAIL: A's session was disturbed by B")
+            return 1
     print("CONCURRENT SESSION ISOLATION: PASS")
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())
