@@ -186,6 +186,23 @@ class WeakLinkTests(unittest.TestCase):
         self.assert_complete(app, target)
         self.assertEqual(len(starts), 11)
 
+    def test_power_and_finish_go_out_each_second(self) -> None:
+        """Catches a wait that wastes the good moments of a weak link, and a FINISH round above the 10.5 s of the app."""
+        for kind, tries, outage in ((PacketType.SET_TX_POWER, 25, "SET_TX_POWER"), (PacketType.FINISH, 10, "FINISH@100")):
+            with self.subTest(kind=kind.name):
+                app, _, log = self.update(f"{outage}:900", waits="resume" if tries == 25 else "released")
+                self.assertEqual(app.result, f"{'START' if kind == PacketType.SET_TX_POWER else 'FINISH'}: proxy error 13")
+                sent = [at for at, frame in log if frame.packet_type == kind]
+                self.assertEqual(len(sent), tries)
+                for before, after in zip(sent, sent[1:]):
+                    self.assertTrue(1000 <= after - before <= 1050, after - before)
+
+    def test_long_outage_of_power_and_finish_is_repaired(self) -> None:
+        for outage in ("SET_TX_POWER:23", "FINISH@100:9", "FINISH@100:28"):
+            for key in (False, True):
+                with self.subTest(outage=outage, key=key):
+                    self.assert_complete(*self.update(outage, waits="resume", key=key)[:2])
+
     def test_released_app_stops_a_transfer_that_the_proxy_continues(self) -> None:
         """Error 13 during DATA is not final: the proxy keeps the chunks and sends them again."""
         app, target, _ = self.update("DATA@50:20")

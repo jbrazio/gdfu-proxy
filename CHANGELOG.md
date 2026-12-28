@@ -14,6 +14,8 @@ All notable changes to this project are documented in this file. Format inspired
 
 - Updates start more reliably on a weak link. The proxy now sends `START` every second, up to 60 times, instead of 5 times 15 s apart. The total stays at about 75 s, and the target still erases its flash only once per session. Works with every released bootloader. Use app 2026.12.79 or later: older apps stop waiting after 25 s and give up sooner during the transfer. The error counter on the screen counts an unanswered `START` once, not once per try.
 
+- Lost frames right after `START` and at the end of an update are repaired sooner. The proxy now sends `SET_TX_POWER` every second, up to 25 times, instead of every 10 s, and `FINISH` every second, up to 10 times, instead of every 2 s. Works with every released bootloader.
+
 - Firmware updates are faster on a lossy link. When a data frame or its ACK is lost, the proxy resends after 100 ms instead of 2 s, and tries up to 40 times (about 5 s) before reporting an error. Works with every released bootloader.
 
 ### Fixed

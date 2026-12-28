@@ -2082,7 +2082,7 @@ void loop() {
                 const bool offer =
                     RADIO_FAST_LINK && (gdfu_proxy_target_caps(&proxy_state) & GDFU_CAP_FAST_LINK) != 0;
                 if (sendGdfuFrame(GDFU_PKT_SET_TX_POWER, power, offer ? 2 : 1,
-                                  GDFU_CONTROL_TIMEOUT_MS, GDFU_MAX_RETRIES)) {
+                                  GDFU_POWER_ACK_TIMEOUT_MS, GDFU_POWER_MAX_TX)) {
                     cmdState = CMD_SETPOWER_WAIT;
                 } else {
                     // Target holds a live session: release it over RF.
@@ -2229,7 +2229,7 @@ void loop() {
             // Older apps send no flags: an empty FINISH, as before.
             uint8_t const finishFlags = pendingFinishFlags;
             if (sendGdfuFrame(GDFU_PKT_FINISH, &finishFlags, finishFlags ? 1u : 0u,
-                              GDFU_FINISH_ACK_TIMEOUT_MS, GDFU_MAX_RETRIES)) {
+                              GDFU_FINISH_ACK_TIMEOUT_MS, GDFU_FINISH_MAX_TX)) {
                 cmdState = CMD_FINISH_WAIT;
             } else {
                 proxy_state.last_error = ERROR_RADIO;

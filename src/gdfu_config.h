@@ -30,7 +30,6 @@
 #define GDFU_BURST_GAP_US 1300u
 #define GDFU_WINDOW_FRAMES 4u
 #define GDFU_CONTROL_TIMEOUT_MS 10000u
-#define GDFU_FINISH_ACK_TIMEOUT_MS 2000u
 #define GDFU_MAX_RETRIES 5u
 // Proxy, per ABORT attempt. The target ACKs an ABORT at once, and
 // GDFU_MAX_RETRIES attempts take about 4 s, inside the app's 5 s wait for IDLE.
@@ -42,6 +41,14 @@
 #define GDFU_START_ACK_TIMEOUT_MS 1000u
 #define GDFU_START_MAX_TX 60u
 #define GDFU_START_LAST_ACK_TIMEOUT_MS 15000u
+// Proxy, SET_TX_POWER: the target ACKs at once. It shares the 30 s session timeout
+// with the first DATA, so the tries stop after about 25 s.
+#define GDFU_POWER_ACK_TIMEOUT_MS 1000u
+#define GDFU_POWER_MAX_TX 25u
+// Proxy, FINISH: about 10 s in total. App 2026.12.79 sends FINISH_DFU again 10.5 s
+// after the last one, so a round must end before that.
+#define GDFU_FINISH_ACK_TIMEOUT_MS 1000u
+#define GDFU_FINISH_MAX_TX 10u
 #define GDFU_MIN_TX_POWER_DBM 10u
 #define GDFU_MAX_TX_POWER_DBM 22u
 
