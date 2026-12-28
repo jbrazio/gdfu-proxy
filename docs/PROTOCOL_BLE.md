@@ -66,7 +66,7 @@ One command chain runs at a time. A `COMMAND` write while a chain is active answ
 
 | RF frame | ACK window per attempt | Maximum transmissions |
 |---|---|---|
-| `START` | 15 s, because the target erases flash before it acknowledges | 5, 200 ms apart, about 76 s in total, then error 13 |
+| `START` | 1 s, and 15 s after the last one, because the target erases flash before it acknowledges | 60, about 75 s in total, then error 13 |
 | `SET_TX_POWER` | 10 s | 5, but the session timeout stops it at 3 |
 | `DATA` | 100 ms | 40 without progress, about 5 s, then error 13. The proxy keeps the chunks and starts again |
 | `FINISH` | 2 s | 5 |

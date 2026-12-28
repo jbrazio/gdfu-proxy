@@ -178,7 +178,7 @@ portMUX_TYPE queueMux = portMUX_INITIALIZER_UNLOCKED;
 
 // Non-blocking RF operation state (see sendGdfuFrame / serviceRfOps).
 enum RfOpKind : uint8_t { RF_OP_NONE = 0, RF_OP_DATA, RF_OP_CONTROL };
-enum RfOpStage : uint8_t { RF_STAGE_TX = 0, RF_STAGE_ACK, RF_STAGE_RETRY };
+enum RfOpStage : uint8_t { RF_STAGE_TX = 0, RF_STAGE_ACK };
 enum CmdState : uint8_t {
     CMD_NONE = 0,
     CMD_START_WAIT,
@@ -197,7 +197,6 @@ uint32_t rfOpTimeoutMs = 0;
 uint8_t rfOpMaxRetries = 1;
 uint8_t rfOpAttempt = 0;
 uint32_t rfOpStageDeadline = 0;
-uint32_t rfOpRetryDelayUntil = 0;
 uint32_t rfOpSeq = 0;    // header fields of the frame in rfOpFrame
 uint32_t rfOpOffset = 0;
 uint8_t rfOpFlags = 0;
@@ -686,7 +685,6 @@ void cancelRfOperation() {
     // A replacement send starts by putting SX1262 in standby, stopping an
     // in-flight TX/RX without discarding proxy_state's target/session IDs.
     rfOpKind = RF_OP_NONE;
-    rfOpRetryDelayUntil = 0;
     rfDataDonePending = false;
     dataTx = 0;
     cmdState = CMD_NONE;
@@ -838,7 +836,7 @@ static bool rfOpArm() {
 
 bool sendGdfuFrame(uint8_t type, const uint8_t *payload, uint16_t length, uint32_t timeout_ms,
                    uint8_t max_retries) {
-    if (rfOpKind != RF_OP_NONE || rfOpRetryDelayUntil > millis())
+    if (rfOpKind != RF_OP_NONE)
         return false;
     rfOpKind = (type == GDFU_PKT_DATA) ? RF_OP_DATA : RF_OP_CONTROL;
     rfOpType = type;
@@ -925,8 +923,10 @@ bool rfOpStartAckStage() {
 
 /** Apply the common retry/exhaustion policy from either TX or ACK stage. */
 void rfOpFailAttempt() {
-    // Missed ACK / failed TX: each attempt counts, retried or not.
-    errorCount++;
+    // Missed ACK / failed TX: each attempt counts, retried or not. START goes out
+    // each second, also while the target erases: only its last try counts.
+    if (rfOpType != GDFU_PKT_START || rfOpAttempt >= rfOpMaxRetries)
+        errorCount++;
     oledDirty = true;
     if (rfOpKind == RF_OP_DATA) {
         // Lost frame or ACK: resend the burst's last frame alone. The target
@@ -945,13 +945,10 @@ void rfOpFailAttempt() {
     if (rfOpAttempt < rfOpMaxRetries) {
         rfOpAttempt++;
         if (rfOpType == GDFU_PKT_START) {
-            // Each attempt waits up to 15 s, so restart the 30 s session timeout
-            // or it ends the op early. Keep the op alive through the 200 ms
-            // backoff; re-arm it from RF_STAGE_RETRY.
+            // Restart the 30 s session timeout, or it ends the op early.
             gdfu_proxy_on_peer_traffic(&proxy_state, millis());
-            rfOpRetryDelayUntil = millis() + 200;
-            rfOpStage = RF_STAGE_RETRY;
-            return;
+            if (rfOpAttempt == rfOpMaxRetries)
+                rfOpTimeoutMs = GDFU_START_LAST_ACK_TIMEOUT_MS;
         }
         if (!rfOpArm()) {
             rfOpFinish(false);
@@ -965,15 +962,6 @@ void rfOpFailAttempt() {
 void serviceRfOps() {
     if (rfOpKind == RF_OP_NONE)
         return;
-
-    if (rfOpStage == RF_STAGE_RETRY) {
-        if (rfOpRetryDelayUntil > millis())
-            return;
-        if (!rfOpArm()) {
-            rfOpFinish(false);
-            return;
-        }
-    }
 
     if (rfOpStage == RF_STAGE_TX) {
         const int poll = RADIO_SEND_POLL();
@@ -2204,14 +2192,10 @@ void loop() {
                                                       : sizeof(startPayload);
             DEBUG_SERIAL("[CMD] start phase=%d\n", proxy_state.phase);
             if (gdfu_proxy_start_session(&proxy_state, sid, millis())) {
-                // Nonblocking: START retries across the target's blind beacon
-                // window (5 attempts, 200 ms apart) inside the RF op; the
-                // SET_TX_POWER chain continues from the completion block above.
-                // START ACK arrives only after the target erases the full
-                // image region (~9 s for 109 pages on nRF52840), so the ACK
-                // window is 15 s — beyond GDFU_CONTROL_TIMEOUT_MS.
-                if (sendGdfuFrame(GDFU_PKT_START, start, startLen, 15000,
-                                  GDFU_MAX_RETRIES)) {
+                // Nonblocking: START repeats inside the RF op; the SET_TX_POWER
+                // chain continues from the completion block above.
+                if (sendGdfuFrame(GDFU_PKT_START, start, startLen, GDFU_START_ACK_TIMEOUT_MS,
+                                  GDFU_START_MAX_TX)) {
                     cmdState = CMD_START_WAIT;
                 } else {
                     proxy_state.last_error = ERROR_RADIO;

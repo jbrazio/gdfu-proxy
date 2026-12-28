@@ -489,8 +489,6 @@ class ProxySourceTests(unittest.TestCase):
         # otherwise a consumed TX_DONE leaves the op stuck forever.
         tx_stage = source[source.index("if (rfOpStage == RF_STAGE_TX)") : source.index("} else if (rfOpStage == RF_STAGE_ACK)")]
         self.assertIn("rfOpFailAttempt();", tx_stage)
-        self.assertIn("RF_STAGE_RETRY", source)
-        self.assertIn("rfOpRetryDelayUntil = millis() + 200", source)
         # No RF-wait spin loop left in main.cpp: poll-with-delay inside a while
         # was the blocking pattern (sendGdfuFrame's TXWAIT).
         self.assertNotIn("[TXWAIT]", source)

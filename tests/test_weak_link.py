@@ -11,7 +11,7 @@ import unittest
 
 from protocol import Frame, PacketType, Profile, decode_frame, encode_frame
 from test_proxy_session import relay_code
-from weak_link import APP_WAITS, TARGET_ID, App, Outage, Target, report
+from weak_link import APP_WAITS, STATUS_IDLE, TARGET_ID, App, Outage, Target, report
 
 ROOT = Path(__file__).parents[1]
 BLE_MS = 20  # one BLE write or notification
@@ -63,6 +63,40 @@ def simulate(binary: Path, target: Target, app: App, log: list | None = None) ->
             process.stdin.flush()
     raise AssertionError("the harness stopped")
 
+class LateTarget(Target):
+    """Hears START only from try `first` on, or sends its first ACK `ack_ms` after the accepted START."""
+    def __init__(self, first: int = 1, ack_ms: float | None = None) -> None:
+        super().__init__([])
+        self.first, self.ack_ms = first, ack_ms
+
+    def receive(self, now: float, frame: Frame) -> list:
+        if frame.packet_type == PacketType.START and self.first > 1:
+            self.first -= 1
+            return []
+        replies = super().receive(now, frame)
+        if self.ack_ms is not None and replies:
+            ready, self.ack_ms = now + self.ack_ms, None
+            self.busy_until = ready + 13  # until its ACK is on air
+            replies = [(ready, *replies[0][1:])]
+        return replies
+
+class CancellingApp(App):
+    """Sends ABORT during START and ends when the proxy reports IDLE."""
+    cancel_at: float | None = None
+
+    def tick(self, now: float) -> list[tuple[str, bytes]]:
+        if self.cancel_at is None:
+            self.cancel_at = now + 5000
+        if self.cancel_at and now >= self.cancel_at:
+            self.cancel_at = 0
+            return [("C", b"\x03")]
+        return []
+
+    def status(self, now: float, value: bytes) -> list[tuple[str, bytes]]:
+        if self.cancel_at == 0 and value[0] == STATUS_IDLE and value[9] == 0:
+            self.result = "cancelled"
+        return []
+
 class WeakLinkTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -103,6 +137,55 @@ class WeakLinkTests(unittest.TestCase):
         self.assert_complete(app, target)
         self.assertGreater(sum(frame.packet_type.name == "START" for _, frame in log), 1)
 
+    def start_run(self, target: Target, app_class: type[App] = App) -> tuple[App, list[float], list]:
+        app, log = app_class(IMAGE, APP_WAITS["resume"], target.key), []
+        self.duration = simulate(self.binary, target, app, log)
+        return app, [at for at, frame in log if frame.packet_type == PacketType.START], log
+
+    def test_start_is_answered_on_any_try(self) -> None:
+        """Try 60 also covers an ACK that arrives during the last 15 s wait."""
+        for first in (1, 2, 30, 60):
+            with self.subTest(first=first):
+                target = LateTarget(first)
+                app, starts, _ = self.start_run(target)
+                self.assert_complete(app, target)
+                # START goes on during the erase of 9.3 s, but there are never more than 60.
+                self.assertEqual(len(starts), min(first + 9, 60))
+
+    def test_start_without_an_answer(self) -> None:
+        """Catches a total above the 75.8 s that the app's START_TIMEOUT_MS allows for."""
+        app, starts, _ = self.start_run(Target([Outage("START:900")]))
+        self.assertEqual(app.result, "START: proxy error 13")
+        self.assertEqual(len(starts), 60)
+        for before, after in zip(starts, starts[1:]):
+            self.assertTrue(1000 <= after - before <= 1050, after - before)
+        self.assertTrue(74000 <= self.duration - starts[0] <= 75800, self.duration - starts[0])
+
+    def test_nack_ends_the_start_tries(self) -> None:
+        busy = Target([Outage("START:5")])
+        busy.session, busy.clock = 1, 10000  # another session is still open
+        for code, target in ((14, busy), (16, Target([Outage("START:5")], True, 56000))):
+            with self.subTest(code=code):
+                app, starts, _ = self.start_run(target)
+                self.assertEqual(app.result, f"START: proxy error {code}")
+                self.assertEqual((len(starts), target.erases), (6, 0))
+
+    def test_abort_during_the_start_tries(self) -> None:
+        app, starts, log = self.start_run(Target([Outage("START:900:rx")]), CancellingApp)
+        self.assertEqual(app.result, "cancelled")
+        types = [frame.packet_type.name for _, frame in log]
+        self.assertEqual(types, ["START"] * len(starts) + ["ABORT"] * 5)
+        self.assertLess(len(starts), 8)
+
+    def test_start_that_collides_with_the_first_ack(self) -> None:
+        """The proxy sends while the ACK is on air: the next START gets the ACK again, with no second erase."""
+        _, starts, _ = self.start_run(LateTarget())
+        quiet_ms = starts[9] - starts[0] - 12  # the ACK starts in the middle of try 10
+        target = LateTarget(ack_ms=quiet_ms)
+        app, starts, _ = self.start_run(target)
+        self.assert_complete(app, target)
+        self.assertEqual(len(starts), 11)
+
     def test_released_app_stops_a_transfer_that_the_proxy_continues(self) -> None:
         """Error 13 during DATA is not final: the proxy keeps the chunks and sends them again."""
         app, target, _ = self.update("DATA@50:20")
@@ -119,7 +202,7 @@ class WeakLinkTests(unittest.TestCase):
                 start = Frame(PacketType.START, Profile.MHZ_433, TARGET_ID, 7, 0, 0, payload)
                 (ready, reply, _), = target.receive(0, start)
                 self.assertEqual(ready, 109 * 85)
-                for after, expected in ((0, "ACK"), (29000, "ACK"), (30000, late_reply)):
+                for after, expected in ((20, "ACK"), (29000, "ACK"), (30000, late_reply)):
                     (_, reply, _), = target.receive(ready + after, start)
                     self.assertEqual(reply.packet_type.name, expected)
                 self.assertEqual(target.erases, 1)

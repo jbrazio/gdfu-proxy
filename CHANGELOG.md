@@ -12,13 +12,15 @@ All notable changes to this project are documented in this file. Format inspired
 
 ### Changed
 
+- Updates start more reliably on a weak link. The proxy now sends `START` every second, up to 60 times, instead of 5 times 15 s apart. The total stays at about 75 s, and the target still erases its flash only once per session. Works with every released bootloader. Use app 2026.12.79 or later: older apps stop waiting after 25 s and give up sooner during the transfer. The error counter on the screen counts an unanswered `START` once, not once per try.
+
 - Firmware updates are faster on a lossy link. When a data frame or its ACK is lost, the proxy resends after 100 ms instead of 2 s, and tries up to 40 times (about 5 s) before reporting an error. Works with every released bootloader.
 
 ### Fixed
 
 - A second target waiting in range no longer delays an update. On SX1262 boards, a frame from another target stopped the receiver until the proxy sent the command again. `START` then took 15 to 30 s instead of about 8 s.
 
-- The proxy now sends `START` all five times to a target that doesn't answer, over about 76 s. It used to stop with a session error during the second one.
+- The proxy no longer stops with a session error after 30 s when a target doesn't answer `START`. It keeps trying for the full time.
 
 - After a failed `RADIO_CONFIG` or `TX_POWER` write, reading the setting returns the value in use instead of the rejected one.
 

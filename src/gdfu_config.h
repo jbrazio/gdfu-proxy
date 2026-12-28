@@ -35,6 +35,13 @@
 // Proxy, per ABORT attempt. The target ACKs an ABORT at once, and
 // GDFU_MAX_RETRIES attempts take about 4 s, inside the app's 5 s wait for IDLE.
 #define GDFU_ABORT_ACK_TIMEOUT_MS 800u
+// Proxy, START: one each second, since a weak link loses frames for many seconds
+// in a row. The target ACKs only after its flash erase (about 9 s for 109 pages)
+// and ACKs a repeated START of the same session again without another erase, so
+// the last try waits longer. About 75 s in total; the app waits for that time.
+#define GDFU_START_ACK_TIMEOUT_MS 1000u
+#define GDFU_START_MAX_TX 60u
+#define GDFU_START_LAST_ACK_TIMEOUT_MS 15000u
 #define GDFU_MIN_TX_POWER_DBM 10u
 #define GDFU_MAX_TX_POWER_DBM 22u
 
