@@ -25,7 +25,7 @@ def crc16_nordic(data: bytes) -> int:
     return crc & 0xFFFF
 
 
-HCI_DEV = None
+HCI_DEV = os.environ.get("GDFU_HCI")  # unset: gatttool uses the default adapter
 
 
 def find_proxy_mac(adapter: str = HCI_DEV, timeout: float = 12.0) -> str:
