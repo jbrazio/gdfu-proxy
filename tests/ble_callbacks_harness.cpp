@@ -120,6 +120,21 @@ static void test_target_auth(BLEServerCallbacks &server_callbacks) {
     assert(gdfu_proxy_select_target(&proxy_state, 0x11, now_ms));
     assert(read() == bytes({0, 0, 0, 0x11, GDFU_CAP_FAST_LINK}) + std::string(20, '\0'));
 
+    // Issue #76: bit 2 (0x04) reaches the app without a key (0x05) and with one (0x07).
+    for (int caps : {0x05, 0x07}) {
+        gdfu_proxy_init(&proxy_state);
+        sealed[1] = static_cast<char>(caps);
+        const std::string payload = caps == 0x05 ? sealed.substr(0, 2) : sealed;
+        beacon(0x22, payload);
+        publishDiscovery();
+        assert(discovery.value.size() == 1 + 10 && discovery.value.substr(9) == bytes({5, caps}));
+        assert(gdfu_proxy_select_target(&proxy_state, 0x22, now_ms));
+        std::string expected = bytes({0, 0, 0, 0x22}) + payload.substr(1);
+        expected.resize(25, '\0');
+        assert(read() == expected);
+    }
+    sealed[1] = GDFU_CAP_FAST_LINK | GDFU_CAP_AUTH;
+
     // Full table: 1 + 16 * 10 bytes, capabilities in record order.
     gdfu_proxy_init(&proxy_state);
     for (int i = 1; i <= 16; ++i) beacon(i, bytes({i, 0x80 + i}));

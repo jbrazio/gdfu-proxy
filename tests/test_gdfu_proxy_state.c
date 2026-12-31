@@ -78,6 +78,11 @@ static void test_selected_target_caps(void)
   /* A later beacon from an older bootloader (after a downgrade) clears it. */
   beacon(&s, 0x01020304u, 1, 1, 0, -60, 300u);
   CHECK(gdfu_proxy_target_caps(&s) == 0u);
+  /* Bit 2 (device keys supported) is kept, without a key and with one. */
+  beacon(&s, 0x01020304u, 1, 1, 0x05u, -60, 400u);
+  CHECK(gdfu_proxy_target_caps(&s) == 0x05u);
+  beacon(&s, 0x01020304u, 1, 1, 0x07u, -60, 500u);
+  CHECK(gdfu_proxy_target_caps(&s) == 0x07u);
 }
 
 static void test_beacon_payload_lengths(void)
