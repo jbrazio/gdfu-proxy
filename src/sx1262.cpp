@@ -30,6 +30,7 @@ constexpr uint8_t OP_READ_REGISTER = 0x1D;
 constexpr uint8_t OP_GET_RX_BUFFER_STATUS = 0x13;
 constexpr uint8_t OP_GET_PACKET_STATUS = 0x14;
 constexpr uint8_t OP_CALIBRATE_IMAGE = 0x98;
+constexpr uint8_t OP_SET_RX_TX_FALLBACK_MODE = 0x93;
 
 constexpr uint16_t IRQ_TX_DONE = 0x0001;
 constexpr uint16_t IRQ_RX_DONE = 0x0002;
@@ -90,9 +91,26 @@ int readCommand(const uint8_t *command, size_t command_length, uint8_t *response
     return SX1262_OK;
 }
 
+// STDBY_XOSC keeps the TCXO running, so RX and TX start within about 100 us.
 int setStandby() {
+    const uint8_t command[] = {OP_SET_STANDBY, 0x01};
+    return writeCommand(command, sizeof(command));
+}
+
+// STDBY_RC stops the TCXO: the next SetTx waits its 5 ms start-up first, the
+// reply delay a target on older firmware needs.
+int setStandbyRc() {
     const uint8_t command[] = {OP_SET_STANDBY, 0x00};
     return writeCommand(command, sizeof(command));
+}
+
+uint32_t lastRxUs = 0;    // when the last frame was read
+uint32_t txDueUs = 0;     // calculated end of the frame on air
+uint32_t lastTxEndUs = 0; // the same for the last complete frame
+
+// Preamble 4, sync word 2, length 1, payload and CRC 2 bytes.
+constexpr uint32_t airtimeUs(size_t length) {
+    return static_cast<uint32_t>(4 + 2 + 1 + length + 2) * 8u * 1000000u / GDFU_BITRATE_BPS;
 }
 
 int setPacketParams(uint8_t payload_len) {
@@ -158,24 +176,29 @@ int sx1262_init() {
     spi.begin(config.pins.sck, config.pins.miso, config.pins.mosi, config.pins.cs);
     delay(15);
 
-    if (setStandby() != SX1262_OK)
+    if (setStandbyRc() != SX1262_OK)
         return SX1262_ERR_SPI;
     const uint8_t tcxo[] = {OP_SET_DIO3_AS_TCXO, 0x02, 0x00, 0x01, 0x40};
     const uint8_t rfsw[] = {OP_SET_DIO2_AS_RF_SWITCH, 0x01};
     const uint8_t cal[] = {OP_CALIBRATE, 0x7F};
+    // Datasheet Rev 2.2, table 9-2; each step is 4 MHz. If a profile frequency changes,
+    // the range must include the new one, both here and in gdfu-bootloader.
     const uint8_t cal_image[] = {
         OP_CALIBRATE_IMAGE,
-        static_cast<uint8_t>(config.frequency_hz > 900000000u ? 0xE1 : 0xD7),
-        static_cast<uint8_t>(config.frequency_hz > 900000000u ? 0xE9 : config.frequency_hz > 800000000u ? 0xD8 : 0xDB),
+        static_cast<uint8_t>(config.frequency_hz > 900000000u ? 0xE1 : config.frequency_hz > 800000000u ? 0xD7 : 0x6B),
+        static_cast<uint8_t>(config.frequency_hz > 900000000u ? 0xE9 : config.frequency_hz > 800000000u ? 0xDB : 0x6F),
     };
     const uint8_t packet_type[] = {OP_SET_PACKET_TYPE, 0x00};
+    // After TX_DONE fall back to STDBY_XOSC, not STDBY_RC: the TCXO keeps running.
+    const uint8_t fallback[] = {OP_SET_RX_TX_FALLBACK_MODE, 0x30};
     if (writeCommand(tcxo, sizeof(tcxo)) != SX1262_OK ||
         writeCommand(rfsw, sizeof(rfsw)) != SX1262_OK ||
         writeCommand(cal, sizeof(cal)) != SX1262_OK)
         return SX1262_ERR_SPI;
     delay(5);
     if (writeCommand(cal_image, sizeof(cal_image)) != SX1262_OK ||
-        writeCommand(packet_type, sizeof(packet_type)) != SX1262_OK)
+        writeCommand(packet_type, sizeof(packet_type)) != SX1262_OK ||
+        writeCommand(fallback, sizeof(fallback)) != SX1262_OK)
         return SX1262_ERR_SPI;
 
     const uint32_t frequency =
@@ -244,24 +267,37 @@ int sx1262_init() {
     return SX1262_OK;
 }
 
-int sx1262_send_start(const uint8_t *buf, size_t length) {
+int sx1262_send_start_ex(const uint8_t *buf, size_t length, bool fast) {
     if (length == 0 || length > 255)
         return SX1262_ERR_PARAM;
     setRxEnable(false);
-    if (setStandby() != SX1262_OK || setPacketParams(static_cast<uint8_t>(length)) != SX1262_OK ||
+    if ((fast ? setStandby() : setStandbyRc()) != SX1262_OK ||
+        setPacketParams(static_cast<uint8_t>(length)) != SX1262_OK ||
         clearIrq(IRQ_TX_DONE | IRQ_TIMEOUT) != SX1262_OK || writeBuffer(buf, length) != SX1262_OK)
         return SX1262_ERR_SPI;
+    // The target arms its receiver after its own TX_DONE; leave it
+    // GDFU_FAST_TURNAROUND_US from the end of the frame being answered.
+    while (fast && micros() - lastRxUs < GDFU_FAST_TURNAROUND_US) {
+    }
+    // loop() sees TX_DONE up to 1 ms late, so count from the calculated end. The
+    // radio's start-up delay is the same for both frames and cancels out.
+    while (fast && micros() - lastTxEndUs < GDFU_BURST_GAP_US) {
+    }
     const uint8_t command[] = {OP_SET_TX, 0x00, 0x00, 0x00};
     if (writeCommand(command, sizeof(command)) != SX1262_OK)
         return SX1262_ERR_SPI;
+    txDueUs = micros() + airtimeUs(length);
     return SX1262_OK;
 }
+
+int sx1262_send_start(const uint8_t *buf, size_t length) { return sx1262_send_start_ex(buf, length, false); }
 
 int sx1262_send_poll(void) {
     uint16_t irq = 0;
     if (getIrq(&irq) != SX1262_OK)
         return SX1262_ERR_SPI;
     if (irq & IRQ_TX_DONE) {
+        lastTxEndUs = txDueUs;
         clearIrq(IRQ_ALL);
         setStandby();
         return SX1262_OK;
@@ -314,6 +350,7 @@ int sx1262_read_received(uint8_t *buf, size_t cap, size_t *out_len, int8_t *out_
     uint8_t received[256] = {};
     if (readCommand(read_command, sizeof(read_command), received, length + 1) != SX1262_OK)
         return SX1262_ERR_SPI;
+    lastRxUs = micros();
     for (size_t i = 0; i < length; ++i)
         buf[i] = received[i + 1];
     *out_len = length;

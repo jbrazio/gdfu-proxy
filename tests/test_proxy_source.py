@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 import unittest
 
 
@@ -20,6 +21,22 @@ class ProxySourceTests(unittest.TestCase):
             "0x08, 0xAC, 0x96",  # RX boosted gain
         ):
             self.assertIn(token, driver)
+
+    def test_sx1262_image_calibration_includes_profile_frequencies(self) -> None:
+        root = Path(__file__).parents[1] / "src"
+        driver = (root / "sx1262.cpp").read_text(encoding="utf-8")
+        table = driver[driver.index("const uint8_t cal_image[]") : driver.index("const uint8_t packet_type[]")]
+        low, high = (
+            [int(value, 16) for value in re.findall(r"0x[0-9A-F]{2}", line)]
+            for line in table.splitlines()
+            if "static_cast" in line
+        )
+        self.assertEqual(list(zip(low, high)), [(0xE1, 0xE9), (0xD7, 0xDB), (0x6B, 0x6F)])
+        config = (root / "gdfu_config.h").read_text(encoding="utf-8")
+        profiles = [int(f) for f in re.findall(r"#define GDFU_FREQUENCY_HZ (\d+)u", config)]
+        self.assertEqual(len(profiles), 3)
+        for (first, last), frequency in zip(zip(low, high), sorted(profiles, reverse=True)):
+            self.assertTrue(first * 4_000_000 <= frequency <= last * 4_000_000, frequency)
 
     def test_sx1262_gfsk_rssi_uses_rssi_sync_not_rx_status(self) -> None:
         driver = (Path(__file__).parents[1] / "src" / "sx1262.cpp").read_text(encoding="utf-8")
@@ -269,7 +286,10 @@ class ProxySourceTests(unittest.TestCase):
         flow = source[start_wait:finish_wait]
         power = flow.index("sendGdfuFrame(GDFU_PKT_SET_TX_POWER")
         streaming = flow.index("publishStatus(STATUS_STREAMING)")
-        self.assertIn("&txPowerDbm, 1", flow)
+        # [dBm], plus the fast-link offer only for a target whose beacon announced it.
+        self.assertIn("const uint8_t power[2] = {txPowerDbm, GDFU_CAP_FAST_LINK};", flow)
+        self.assertIn("gdfu_proxy_target_caps(&proxy_state) & GDFU_CAP_FAST_LINK", flow)
+        self.assertIn("power, offer ? 2 : 1", flow)
         self.assertLess(power, streaming)
         # A failed power sync must tear the session down so INIT/DATA writes
         # are rejected by the phase gate, not streamed at unsynchronized power.
@@ -288,7 +308,7 @@ class ProxySourceTests(unittest.TestCase):
         self.assertIn("abortSessionOverRf(", flow[failure:body_end])
         helper = source[source.index("static void abortSessionOverRf") :]
         helper = helper[: helper.index("\n}\n")]
-        self.assertIn("sendGdfuFrame(GDFU_PKT_ABORT", helper)
+        self.assertIn("sendAppAbort()", helper)
         self.assertIn("clearTransfer();", helper)
 
     def test_radio_config_writes_rejected_during_session_and_data_held_until_power_synced(self) -> None:
@@ -361,8 +381,9 @@ class ProxySourceTests(unittest.TestCase):
             "MAX_QUEUE_CHUNKS = 8",
             "RADIO_START_RECEIVE()",
             "RADIO_READ_RECEIVED(rx_buf, sizeof(rx_buf)",
-            "sendGdfuFrame(GDFU_PKT_DATA",
-            "confirmed_bytes += frame.length",
+            "startDataBurst()",
+            "gdfu_burst_ack(&burst, queue.data()",
+            "confirmed_bytes += proxy_state.confirmed_offset - previousOffset",
         ):
             self.assertIn(token, source)
 
@@ -396,6 +417,7 @@ class ProxySourceTests(unittest.TestCase):
             "CHAR_CONFIG_UUID": "7e4c2a10-8b31-4f9d-a600-000000000010",
             "CHAR_TX_POWER_UUID": "7e4c2a10-8b31-4f9d-a600-000000000011",
             "CHAR_DISCOVERY_UUID": "7e4c2a10-8b31-4f9d-a600-000000000020",
+            "CHAR_TARGET_AUTH_UUID": "7e4c2a10-8b31-4f9d-a600-000000000021",
             "CHAR_COMMAND_UUID": "7e4c2a10-8b31-4f9d-a600-000000000030",
             "CHAR_DATA_UUID": "7e4c2a10-8b31-4f9d-a600-000000000031",
             "CHAR_STATUS_UUID": "7e4c2a10-8b31-4f9d-a600-000000000032",
@@ -435,9 +457,19 @@ class ProxySourceTests(unittest.TestCase):
         self.assertIn("clearIrq(IRQ_ALL)", body)
 
     def test_proxy_reserves_every_gatt_attribute_handle(self) -> None:
-        """The 7-characteristic GDFU service needs 17 attributes, not the library default 15."""
+        """Bluedroid drops the attributes that do not fit in the reserved handles."""
         source = (Path(__file__).parents[1] / "src" / "main.cpp").read_text(encoding="utf-8")
-        self.assertIn("createService(BLEUUID(SERVICE_UUID), 30)", source)
+        reserved = int(re.search(r"createService\(BLEUUID\(SERVICE_UUID\), (\d+)\)", source)[1])
+        characteristics = len(re.findall(r"createCharacteristic\(", source))
+        self.assertEqual(characteristics, 13)
+        self.assertLessEqual(1 + 2 * characteristics + source.count("new BLE2902()"), reserved)
+
+    def test_target_auth_is_read_only_and_leaves_the_protocol_version(self) -> None:
+        """Apps find the feature by the presence of ...0021, not by VERSION_CAPS."""
+        source = (Path(__file__).parents[1] / "src" / "main.cpp").read_text(encoding="utf-8")
+        self.assertRegex(source, r"createCharacteristic\(CHAR_TARGET_AUTH_UUID, BLECharacteristic::PROPERTY_READ\);")
+        self.assertIn("setCallbacks(new TargetAuthCallbacks())", source)
+        self.assertIn("versionData[] = {0x01, 0x01, 0x00, 0x00, 0x00, 0x07, 0x00, 0xC0};", source)
 
     def test_proxy_refreshes_discovery_ttls_without_new_beacons(self) -> None:
         """A characteristic read after expiry must not expose its last live TTL snapshot."""
@@ -450,15 +482,13 @@ class ProxySourceTests(unittest.TestCase):
         """loop() must never sit inside a blocking RF TX/ACK wait."""
         source = (Path(__file__).parents[1] / "src" / "main.cpp").read_text(encoding="utf-8")
         self.assertNotIn("sx1262_send(", source)
-        self.assertIn("RADIO_SEND_START(", source)
+        self.assertIn("RADIO_SEND_START_EX(", source)
         self.assertIn("RADIO_SEND_POLL(", source)
         self.assertIn("rfOpFailAttempt()", source)
         # Every TX-stage failure must reach the common retry/finish path;
         # otherwise a consumed TX_DONE leaves the op stuck forever.
         tx_stage = source[source.index("if (rfOpStage == RF_STAGE_TX)") : source.index("} else if (rfOpStage == RF_STAGE_ACK)")]
         self.assertIn("rfOpFailAttempt();", tx_stage)
-        self.assertIn("RF_STAGE_RETRY", source)
-        self.assertIn("rfOpRetryDelayUntil = millis() + 200", source)
         # No RF-wait spin loop left in main.cpp: poll-with-delay inside a while
         # was the blocking pattern (sendGdfuFrame's TXWAIT).
         self.assertNotIn("[TXWAIT]", source)
@@ -492,6 +522,48 @@ class ProxySourceTests(unittest.TestCase):
         source = (Path(__file__).parents[1] / "src" / "main.cpp").read_text(encoding="utf-8")
         update = source[source.index("void updateOled(") : source.index("void initOled()")]
         self.assertIn("if (rfOpKind != RF_OP_NONE)", update)
+
+    def test_data_retry_budget_is_fast_and_about_five_seconds(self) -> None:
+        """DATA resends after 100 ms (round trip < 15 ms), 40 sends ~ 5 s."""
+        src = Path(__file__).parents[1] / "src"
+        config = (src / "gdfu_config.h").read_text(encoding="utf-8")
+        self.assertIn("#define GDFU_DATA_RETRY_TIMEOUT_MS 100u", config)
+        self.assertIn("#define GDFU_DATA_MAX_TX 40u", config)
+        self.assertIn("#define GDFU_DATA_ACK_TIMEOUT_MS 2000u", config)
+        main = (src / "main.cpp").read_text(encoding="utf-8")
+        burst = main[main.index("static bool startDataBurst()") :]
+        burst = burst[: burst.index("\n}\n")]
+        self.assertIn("rfOpTimeoutMs = GDFU_DATA_RETRY_TIMEOUT_MS;", burst)
+        self.assertIn("gdfu_burst_retry(&dataTx, &burstFrame, GDFU_DATA_MAX_TX)", main)
+        self.assertNotIn("GDFU_DATA_ACK_TIMEOUT_MS, GDFU_MAX_RETRIES", main)
+
+    def test_fast_link_keeps_old_timing_unless_agreed(self) -> None:
+        """Catches a proxy answering an older target before it can listen (TCXO restart skipped)."""
+        src = Path(__file__).parents[1] / "src"
+        driver = (src / "sx1262.cpp").read_text(encoding="utf-8")
+        # TCXO stays on after TX; old timing goes through STDBY_RC before SetTx.
+        self.assertIn("{OP_SET_RX_TX_FALLBACK_MODE, 0x30}", driver)
+        self.assertIn("const uint8_t command[] = {OP_SET_STANDBY, 0x01};", driver)
+        self.assertIn("(fast ? setStandby() : setStandbyRc())", driver)
+        self.assertIn("micros() - lastRxUs < GDFU_FAST_TURNAROUND_US", driver)
+        main = (src / "main.cpp").read_text(encoding="utf-8")
+        # Offered only to a target whose beacon announced it, used only once the target agreed.
+        self.assertIn("bcn.payload, bcn.length, rssi, now);", main)
+        self.assertIn("fastLink = RADIO_FAST_LINK && (rfAckCaps & GDFU_CAP_FAST_LINK) != 0;", main)
+        self.assertIn("RADIO_SEND_START_EX(rfOpFrame, rfOpFrameLen, fastLink)", main)
+        clear = main[main.index("void clearTransfer()") :]
+        self.assertIn("fastLink = false;", clear[: clear.index("\n}\n")])
+        # Bursts: MORE only on the fast link, never on the init packet, at most GDFU_WINDOW_FRAMES.
+        load = main[main.index("static bool loadBurstFrame()") :]
+        load = load[: load.index("\n}\n")]
+        self.assertIn("gdfu_burst_next(&burst, queue.data(), queueCount, fastLink, GDFU_WINDOW_FRAMES", load)
+        config = (src / "gdfu_config.h").read_text(encoding="utf-8")
+        self.assertIn("#define GDFU_WINDOW_FRAMES 4u", config)
+
+    def test_proxy_codec_accepts_only_the_more_flag(self) -> None:
+        """Catches the proxy codec drifting from the bootloader's flag rule."""
+        frame_c = (Path(__file__).parents[1] / "src" / "gdfu_frame.c").read_text(encoding="utf-8")
+        self.assertIn("(buf[7] & (uint8_t)~GDFU_FLAGS_KNOWN) != 0u", frame_c)
 
     def test_disconnect_abort_retries_over_rf(self) -> None:
         """Disconnect recovery must tolerate lost ABORT frames."""
@@ -579,6 +651,61 @@ class ProxySourceTests(unittest.TestCase):
         self.assertIn("cmdState = CMD_NONE", cleanup)
         self.assertIn("rfDoneCmd = 0", cleanup)
 
+    def test_app_abort_while_streaming_reaches_the_target(self) -> None:
+        """An in-flight DATA op makes sendGdfuFrame refuse; drop it before the ABORT."""
+        source = (Path(__file__).parents[1] / "src" / "main.cpp").read_text(encoding="utf-8")
+        loop = source[source.index("void loop()") :]
+        branch = loop[loop.index("} else if (cmd == 3) { // ABORT") :]
+        branch = branch[: branch.index("} else if (cmd == 4)")]
+        cancel = branch.index("cancelRfOperation();")
+        abort = branch.index("sendAppAbort()")
+        self.assertLess(cancel, abort)
+
+    def test_abort_during_any_command_goes_over_rf(self) -> None:
+        """Issue #51: a second ABORT cancelled the first one's RF retries and
+        reported IDLE while the target still held its session."""
+        source = (Path(__file__).parents[1] / "src" / "main.cpp").read_text(encoding="utf-8")
+        branch = source[source.index("if (cmd == 3 && cmdState != CMD_NONE) {") :]
+        branch = branch[: branch.index("\n    }")]
+        self.assertIn("abortSessionOverRf(ERROR_NONE);", branch)
+        self.assertNotIn("if (", branch[len("if (") :])
+        self.assertNotIn("clearTransfer()", branch)
+        self.assertNotIn("STATUS_IDLE", branch)
+
+    def test_abort_never_reuses_a_sent_sequence(self) -> None:
+        """Issue #38: ABORT after cancelling DATA reused the DATA frame's sequence,
+        so the late DATA ACK (same sequence) completed the ABORT as acknowledged."""
+        source = (Path(__file__).parents[1] / "src" / "main.cpp").read_text(encoding="utf-8")
+        arm_start = source.index("static bool rfOpArm()")
+        start = source.index("bool sendGdfuFrame(uint8_t type", arm_start)
+        arm = source[arm_start:start]
+        send = arm[arm.index("RADIO_SEND_START_EX") :]
+        self.assertIn("gdfu_proxy_note_sent(&proxy_state, rfOpSeq);", send)
+        body = source[start : source.index("static bool loadBurstFrame()")]
+        self.assertIn("type == GDFU_PKT_ABORT ? gdfu_proxy_abort_sequence(&proxy_state)", body)
+        # Replies are matched on the op's own sequence only.
+        self.assertIn("rx_frame.sequence == rfOpSeq", source)
+
+    def test_app_abort_is_retried_within_the_app_wait(self) -> None:
+        """A single ABORT is lost when it collides with the target's DATA ACK."""
+        root = Path(__file__).parents[1]
+        source = (root / "src" / "main.cpp").read_text(encoding="utf-8")
+        config = (root / "src" / "gdfu_config.h").read_text(encoding="utf-8")
+        helper = source[source.index("static bool sendAppAbort()") :]
+        helper = helper[: helper.index("}")]
+        self.assertIn("GDFU_ABORT_ACK_TIMEOUT_MS, GDFU_MAX_RETRIES", helper)
+        loop = source[source.index("void loop()") :]
+        branch = loop[loop.index("} else if (cmd == 3) { // ABORT") :]
+        branch = branch[: branch.index("} else if (cmd == 4)")]
+        self.assertIn("sendAppAbort()", branch)
+        over_rf = source[source.index("static void abortSessionOverRf") :]
+        over_rf = over_rf[: over_rf.index("\n}")]
+        self.assertIn("sendAppAbort()", over_rf)
+        import re
+        timeout = int(re.search(r"#define GDFU_ABORT_ACK_TIMEOUT_MS (\d+)u", config).group(1))
+        retries = int(re.search(r"#define GDFU_MAX_RETRIES (\d+)u", config).group(1))
+        self.assertLess(timeout * retries, 5000, "app waits 5 s for IDLE after ABORT")
+
     def test_command_payload_is_bounded_before_copy(self) -> None:
         """Large-MTU BLE writes must not overflow pendingPayload or rfOpPayload."""
         source = (Path(__file__).parents[1] / "src" / "main.cpp").read_text(encoding="utf-8")
@@ -633,14 +760,14 @@ class ProxySourceTests(unittest.TestCase):
         self.assertIn("#define GDFU_PROXY_DISCOVERY_TTL_MS 15000u", (src / "gdfu_proxy_state.h").read_text(encoding="utf-8"))
 
     def test_proxy_retries_finish_within_target_ack_window(self) -> None:
-        """Five 2 s FINISH attempts fit the target's 12 s re-ACK window (gdfu-bootloader)."""
+        """Ten 1 s FINISH attempts fit the target's 12 s re-ACK window (gdfu-bootloader)."""
         src = Path(__file__).parents[1] / "src"
         main = (src / "main.cpp").read_text(encoding="utf-8")
         self.assertIn("GDFU_PKT_FINISH, &finishFlags, finishFlags ? 1u : 0u,", main)
-        self.assertIn("GDFU_FINISH_ACK_TIMEOUT_MS, GDFU_MAX_RETRIES", main)
+        self.assertIn("GDFU_FINISH_ACK_TIMEOUT_MS, GDFU_FINISH_MAX_TX", main)
         # Older apps write a bare FINISH_DFU: flags default to 0 (empty FINISH).
         self.assertIn("pendingFinishFlags = val.length() > 1 ? static_cast<uint8_t>(val[1]) : 0u;", main)
-        self.assertIn("GDFU_FINISH_ACK_TIMEOUT_MS 2000u", (src / "gdfu_config.h").read_text(encoding="utf-8"))
+        self.assertIn("GDFU_FINISH_ACK_TIMEOUT_MS 1000u", (src / "gdfu_config.h").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

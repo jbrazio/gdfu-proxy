@@ -1,9 +1,11 @@
 """GATT discovery helpers shared by RF flashers."""
 
 import re
+from typing import NamedTuple
 
 SERVICE_UUID = "7e4c2a10-8b31-4f9d-a600-000000000000"
 DISCOVERY_UUID = "7e4c2a10-8b31-4f9d-a600-000000000020"
+TARGET_AUTH_UUID = "7e4c2a10-8b31-4f9d-a600-000000000021"  # absent on older proxies
 COMMAND_UUID = "7e4c2a10-8b31-4f9d-a600-000000000030"
 DATA_UUID = "7e4c2a10-8b31-4f9d-a600-000000000031"
 STATUS_UUID = "7e4c2a10-8b31-4f9d-a600-000000000032"
@@ -11,8 +13,16 @@ CCCD_UUID = "00002902-0000-1000-8000-00805f9b34fb"
 REQUIRED_UUIDS = (DISCOVERY_UUID, COMMAND_UUID, DATA_UUID, STATUS_UUID)
 
 
+CAP_AUTH = 0x02  # the target accepts only authenticated updates
+
 class GattContractError(RuntimeError):
     pass
+
+class TargetAuth(NamedTuple):
+    target_id: bytes
+    caps: int
+    challenge: bytes
+    fingerprint: bytes
 
 
 def _normalize_uuid(value: str) -> str:
@@ -121,3 +131,19 @@ def select_live_target(discovery: bytes) -> bytes | None:
         if ttl and (best is None or ttl > best[0]):
             best = (ttl, discovery[base : base + 4])
     return best[1] if best else None
+
+def protected_targets(discovery: bytes) -> set[bytes]:
+    """Return IDs of targets with a device key; empty for proxies that send no capabilities."""
+    count = discovery[0] if discovery else 0
+    if len(discovery) < 1 + count * 10:
+        return set()
+    caps = discovery[1 + count * 9 :]
+    return {discovery[1 + i * 8 : 5 + i * 8] for i in range(count) if caps[i] & CAP_AUTH}
+
+def parse_target_auth(value: bytes) -> TargetAuth | None:
+    """Parse TARGET_AUTH; None when no live target is selected."""
+    if len(value) < 25:
+        raise GattContractError("TARGET_AUTH is shorter than 25 bytes")
+    if not any(value[:4]):
+        return None
+    return TargetAuth(value[:4], value[4], value[5:21], value[21:25])

@@ -30,6 +30,12 @@ typedef enum {
     GDFU_PKT_SET_TX_POWER = 12,
 } gdfu_packet_type_t;
 
+/* Header flags (byte 7). MORE: on DATA in a fast-link session, another DATA
+ * frame follows straight away, so the target stays silent. Decoders reject
+ * every other bit. */
+#define GDFU_FLAG_MORE 0x01u
+#define GDFU_FLAGS_KNOWN GDFU_FLAG_MORE
+
 typedef struct {
     gdfu_packet_type_t type;
     gdfu_profile_id_t profile;

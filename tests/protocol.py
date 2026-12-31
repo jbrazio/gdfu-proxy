@@ -12,6 +12,11 @@ VERSION = 1
 HEADER = struct.Struct(">4sBBBBIQIIH")
 CRC = struct.Struct(">I")
 MAX_PAYLOAD = 192
+FLAG_MORE = 0x01  # DATA in a fast-link session: another DATA frame follows
+CAP_FAST_LINK = 0x01  # BEACON byte 1, SET_TX_POWER byte 1, its ACK payload byte 0
+CAP_AUTH = 0x02  # BEACON byte 1: the target holds a device key
+CAP_AUTH_SUPPORTED = 0x04  # BEACON byte 1: the bootloader supports device keys, with or without one set
+NACK_AUTH = 16  # authentication required or failed
 
 
 class FrameError(ValueError):
@@ -48,6 +53,7 @@ class Frame:
     sequence: int
     offset: int
     payload: bytes = b""
+    flags: int = 0
 
 
 def encode_frame(frame: Frame) -> bytes:
@@ -59,12 +65,14 @@ def encode_frame(frame: Frame) -> bytes:
         raise FrameError("sequence or offset out of range")
     if len(frame.payload) > MAX_PAYLOAD:
         raise FrameError("payload too large")
+    if frame.flags & ~FLAG_MORE:
+        raise FrameError("unsupported flags")
     raw = HEADER.pack(
         MAGIC,
         VERSION,
         int(frame.packet_type),
         int(frame.profile),
-        0,
+        frame.flags,
         frame.target_id,
         frame.session_id,
         frame.sequence,
@@ -83,7 +91,7 @@ def decode_frame(raw: bytes) -> Frame:
         raise FrameError("bad magic")
     if version != VERSION:
         raise FrameError("unsupported version")
-    if flags:
+    if flags & ~FLAG_MORE:
         raise FrameError("unsupported flags")
     if length > MAX_PAYLOAD or len(raw) != HEADER.size + length + CRC.size:
         raise FrameError("invalid length")
@@ -92,7 +100,7 @@ def decode_frame(raw: bytes) -> Frame:
     if actual_crc != expected_crc:
         raise FrameError("CRC mismatch")
     try:
-        return Frame(PacketType(packet_type), Profile(profile), target_id, session_id, sequence, offset, raw[HEADER.size:-CRC.size])
+        return Frame(PacketType(packet_type), Profile(profile), target_id, session_id, sequence, offset, raw[HEADER.size:-CRC.size], flags)
     except ValueError as error:
         raise FrameError("unsupported packet type or profile") from error
 
@@ -157,3 +165,10 @@ class TransferState:
         self._last_sequence = event.sequence
         self._last_offset = event.offset
         return ReceiveResult(self.confirmed_offset, False)
+
+def parse_beacon(payload: bytes) -> tuple[int, int, bytes, bytes]:
+    """Returns (board, caps, challenge, fingerprint); fields the target did not send are zero."""
+    board, caps = payload[:2].ljust(2, b"\0")
+    if len(payload) < 22 or not caps & CAP_AUTH:
+        return board, caps, bytes(16), bytes(4)
+    return board, caps, payload[2:18], payload[18:22]

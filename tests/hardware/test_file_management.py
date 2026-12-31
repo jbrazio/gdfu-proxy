@@ -16,9 +16,7 @@ the partition table changed). `--sim` proves nothing about the firmware.
 import argparse
 import io
 import json
-import os
 import re
-import signal
 import struct
 import subprocess
 import sys
@@ -101,7 +99,7 @@ class GatttoolLink:
             last = self.gatt.send_and_wait("connect", "Connection successful", timeout=12.0)
             if "Connection successful" in last:
                 break
-            self._close_gatt()
+            self.close()
             time.sleep(1.0 + attempt)
         else:
             raise RuntimeError(f"cannot connect to {self.mac}: {last.strip()}")
@@ -130,35 +128,10 @@ class GatttoolLink:
         self._kill_stale()
         self.connect()
 
-    def _close_gatt(self) -> None:
-        if not self.gatt:
-            return
-        try:
-            self.gatt.send_line("quit")
-        except OSError:
-            pass
-        time.sleep(0.3)
-        try:
-            os.close(self.gatt.master)
-        except OSError:
-            pass
-        for _ in range(20):
-            try:
-                pid, _ = os.waitpid(self.gatt.pid, os.WNOHANG)
-            except ChildProcessError:
-                break
-            if pid:
-                break
-            time.sleep(0.1)
-        else:
-            try:
-                os.kill(self.gatt.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-        self.gatt = None
-
     def close(self) -> None:
-        self._close_gatt()
+        if self.gatt:
+            self.gatt.close()
+        self.gatt = None
 
 
 class SimLink:

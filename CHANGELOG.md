@@ -2,6 +2,40 @@
 
 All notable changes to this project are documented in this file. Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow CalVer `YYYY.M.K`, with `-rcN` for release candidates.
 
+## [2026.12.4] - 2026-12-31
+
+### Added
+
+- Support for targets protected with a device key. The app can now see which targets need authenticated updates and seal the firmware for them. The key stays in the app and the target; the proxy only relays. Targets without a key, and released apps, work as before.
+
+- Fast link with bootloaders that announce it in their beacon. The proxy keeps the radio's TCXO running, replies 3 ms after a frame instead of about 8 ms, and sends data in bursts of 4 frames with one ACK. A 424 KB application streams in about 61 s instead of 100 s. SX1262 boards only. Older bootloaders get the old link.
+
+### Changed
+
+- Updates start more reliably on a weak link. The proxy now sends `START` every second, up to 60 times, instead of 5 times 15 s apart. The total stays at about 75 s, and the target still erases its flash only once per session. Works with every released bootloader. Use app 2026.12.79 or later: older apps stop waiting after 25 s and give up sooner during the transfer. The error counter on the screen counts an unanswered `START` once, not once per try.
+
+- Lost frames right after `START` and at the end of an update are repaired sooner. The proxy now sends `SET_TX_POWER` every second, up to 25 times, instead of every 10 s, and `FINISH` every second, up to 10 times, instead of every 2 s. Works with every released bootloader.
+
+- Firmware updates are faster on a lossy link. When a data frame or its ACK is lost, the proxy resends after 100 ms instead of 2 s, and tries up to 40 times (about 5 s) before reporting an error. Works with every released bootloader.
+
+### Fixed
+
+- A second target waiting in range no longer delays an update. On SX1262 boards, a frame from another target stopped the receiver until the proxy sent the command again. `START` then took 15 to 30 s instead of about 8 s.
+
+- The proxy no longer stops with a session error after 30 s when a target doesn't answer `START`. It keeps trying for the full time.
+
+- After a failed `RADIO_CONFIG` or `TX_POWER` write, reading the setting returns the value in use instead of the rejected one.
+
+- A command still waiting when the BLE client disconnects no longer runs afterwards.
+
+- The proxy no longer sends a stale DATA frame if a BLE disconnect clears the queue before a burst starts.
+
+- The 915 MHz profile now uses its own RX bandwidth for radio setup, BLE configuration and the OLED. DATA debug logs now count each frame transmission separately from control retries.
+
+- An `ABORT` from the app during streaming now reaches the target. The proxy used to drop it, so the target stayed in the old session and didn't show up in discovery for 30 s. A late ACK for a cancelled data frame can no longer pass for the target's answer to the `ABORT`, and a lost `ABORT` is resent up to five times within about 4 s. A second `ABORT`, such as "Try again" right after a cancel, no longer stops those resends.
+
+- SX1262 boards now calibrate image rejection for the right band on the 433 MHz and 868 MHz profiles. A bench test at 433 MHz showed no significant change in reception.
+
 ## [2026.12.3] - 2026-12-13
 
 ### Changed
