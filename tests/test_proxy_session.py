@@ -4,7 +4,7 @@ import subprocess
 import tempfile
 import unittest
 
-from protocol import CAP_AUTH, CAP_FAST_LINK, decode_frame, parse_beacon
+from protocol import CAP_AUTH, CAP_AUTH_SUPPORTED, CAP_FAST_LINK, decode_frame, parse_beacon
 from vectors import load_auth
 
 
@@ -95,7 +95,7 @@ class ProxySessionTests(unittest.TestCase):
                                      *(data["payload"] for data in auth["data"])],
                                     capture_output=True, text=True, check=True)
         target_auth, *frames = result.stdout.split()
-        caps = CAP_FAST_LINK | CAP_AUTH
+        caps = CAP_FAST_LINK | CAP_AUTH | CAP_AUTH_SUPPORTED
         self.assertEqual(target_auth, f"{auth['target_id']}{caps:02X}{auth['challenge']}{auth['fingerprint']}")
         self.assertEqual(frames[int(auth["start"]["sequence"], 16)], auth["start"]["hex"])
         data = auth["data"][1]
@@ -104,7 +104,7 @@ class ProxySessionTests(unittest.TestCase):
     def test_beacon_payload_parser_reads_the_auth_vector(self) -> None:
         auth = load_auth()
         beacon = parse_beacon(decode_frame(bytes.fromhex(auth["beacon"]["hex"])).payload)
-        self.assertEqual(beacon, (5, CAP_FAST_LINK | CAP_AUTH, bytes.fromhex(auth["challenge"]),
+        self.assertEqual(beacon, (5, CAP_FAST_LINK | CAP_AUTH | CAP_AUTH_SUPPORTED, bytes.fromhex(auth["challenge"]),
                                   bytes.fromhex(auth["fingerprint"])))
         self.assertEqual(parse_beacon(b"\x05\x01"), (5, 1, bytes(16), bytes(4)))
         self.assertEqual(parse_beacon(b""), (0, 0, bytes(16), bytes(4)))
